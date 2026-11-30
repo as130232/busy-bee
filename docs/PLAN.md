@@ -7,6 +7,8 @@
 
 ## 當前焦點
 
+**2026-11-30 Phase 36 AI 自動命名會議標題**：列表標題由 AI 依內容命名，情境改為 meta 列的標籤。程式完成，待部署後實際上傳驗收（36.3）。
+
 **2026-11-21 Phase 34 即時會議日誌檢查修正已部署 production**（`a3f8e4a`；Go 升 1.27.4 修 GO-2026-6859）：麥克風中途中斷提醒＋重新連接、刪除會議清本機備份、已完成會議詳情頁不再反覆重抓、log 補 Cloud Logging severity。部署後做 34.5 驗收。
 
 **2026-11-03 Phase 33 補強錄音沒錄到聲音（33.8、33.9）**：iPhone 錄音 39 分鐘只上傳 5 bytes（麥克風疑被占用，計時器照跑）。錄音中收不到聲音即提醒、空檔不上傳、Deepgram 400 不再重試。待部署後裝置端驗收（33.5）。
@@ -642,12 +644,22 @@ Phase 7 / 8 / 9 完成 Phase 6 後可平行進行
 - 35.3 ✅ 錄音頁背景光暈改用放射漸層，不再用大面積 blur 濾鏡（疑為 iOS Safari 繪製出黑色方塊的原因）（見本 commit）
 - 35.4 ⬜ iPhone 驗收：AirDrop 逐字稿到 Mac 收到 .md 檔；分享錄音檔可 AirDrop 並播放；錄音中黑色方塊不再出現
 
+## Phase 36：AI 自動命名會議標題 ＋ 列表情境標籤
+> 里程碑：post-MVP | 🔄 程式完成，待部署與驗收
+> 對應：F-SCENARIO、F-SEARCH（列表辨識度）
+> 來源：2026-11-30 使用者回報列表標題只有「會議錄音＋日期」，難以分辨是哪一場；日期與類型應做成標籤，不佔標題。
+
+- 36.1 ✅ 摘要 prompt（四個情境）同一次呼叫多回傳 `title`（8～20 字、不含日期與情境字樣）；分析階段以 AI 標題改名（best-effort、匯入會議保留來源標題；使用者不滿意可自行修改）（見本 commit）
+- 36.2 ✅ 列表改版：移除情境色點、meta 列顯示情境標籤（沿用詳情頁 `chip` 配色）；時間移到標題列右側（未完成改顯示狀態），標題加粗（見本 commit）
+- 36.3 ⬜ 部署後驗收：錄音、上傳、即時會議各一次，確認標題具體可辨；YouTube 匯入保留原標題
+
 ---
 
 ## Session Log
 
 | 日期 | 完成事項 | Commit |
 |------|---------|--------|
+| 2026-11-30 | **AI 自動命名（Phase 36）**：摘要同次產出標題並改名（不增加 LLM 呼叫、不改 DB/API），列表情境改為標籤；後端 `go test ./...`、前端 build 全綠（`localData.test.ts` 的 localStorage 失敗為既有問題，與本次無關） | 見本 commit |
 | 2026-11-21 | **分享改善（Phase 35）**：逐字稿／摘要改以 .md 檔分享（修 AirDrop 被當成 URL）、新增分享錄音檔、錄音頁光暈改漸層修 iOS 黑塊；前端 142 測試、typecheck、lint、build 全綠 | 見本 commit |
 | 2026-11-21 | **即時會議日誌檢查（Phase 34）**：檢查 11/04、11/18 兩場的 Cloud Run log，修正麥克風中斷無提示、刪除會議殘留本機備份、已完成詳情頁反覆重抓造成冷啟動、log 缺 severity 四項；前端 135 測試、typecheck、lint、後端 `go test ./...` 全綠 | `a073f8c`、`bf4ec57`、`1e3f9ed` |
 | 2026-11-03 | **套用 Dependabot PR #5**（iam 1.15.1、storage 1.70.0、genai 1.77.0）：cherry-pick 到最新 main，單元測試、govulncheck（0 項）、GCS 整合測試、新版 genai 實打 Gemini 皆通過；本機 Docker 未啟動，DB 整合測試與 image 建置交由 CI。另：firebase-tools 15.34.2 部署前查 serviceusage 造成 403，workflow 鎖定 15.34.0 | `b4e54dd`、見本 commit |

@@ -406,6 +406,7 @@ func (f *fakeArtifactRepo) ListByMeeting(_ context.Context, _ uuid.UUID) ([]doma
 type fakeSummarizer struct {
 	sections      []domainmeeting.SummarySection
 	tags          []string
+	title         string
 	err           error
 	called        int
 	gotScenario   domainmeeting.Scenario
@@ -416,7 +417,7 @@ func (f *fakeSummarizer) Summarize(_ context.Context, _ string, scenario domainm
 	f.called++
 	f.gotScenario = scenario
 	f.gotBackground = background
-	return domainmeeting.SummaryResult{Sections: f.sections, Tags: f.tags}, f.err
+	return domainmeeting.SummaryResult{Sections: f.sections, Tags: f.tags, Title: f.title}, f.err
 }
 
 type fakeTagWriter struct{ tags []string }
@@ -439,6 +440,64 @@ func TestAnalyze_WritesAITags(t *testing.T) {
 	}
 	if len(ftw.tags) != 2 || ftw.tags[0] != "台灣美食" || ftw.tags[1] != "網紅" {
 		t.Errorf("auto tags = %#v, want [台灣美食 網紅]", ftw.tags)
+	}
+}
+
+// AI 自動標題：一般上傳/錄音以 Summarize 回的 title 改名；匯入（有 SourceURL）不覆蓋來源標題；空標題不改名。
+func TestAnalyze_AutoTitle(t *testing.T) {
+	cases := []struct {
+		name      string
+		aiTitle   string
+		sourceURL string
+		want      string // 空字串代表不應呼叫 Rename
+	}{
+		{name: "upload renamed", aiTitle: "  「發版流程與 API 相容規範」\n", want: "發版流程與 API 相容規範"},
+		{name: "import keeps source title", aiTitle: "發版流程", sourceURL: "https://youtu.be/x"},
+		{name: "empty title skipped", aiTitle: "  "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := &fakeSummarizer{sections: defaultSections(), title: tc.aiTitle}
+			rnm := &fetchFakeRenamer{}
+			uc := NewProcessUC(ProcessDeps{Meetings: &processFakeRepo{}, Summarizer: fs, Renamer: rnm})
+			m := domainmeeting.Meeting{ID: uuid.New(), UserID: uuid.New(), Title: "會議錄音 2026-11-30 14:05", SourceURL: tc.sourceURL}
+			if err := uc.generateSummarySections(context.Background(), m); err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if rnm.newTitle != tc.want {
+				t.Errorf("renamed to %q, want %q", rnm.newTitle, tc.want)
+			}
+		})
+	}
+}
+
+// 改名失敗為 best-effort：不影響分析階段結果。
+func TestAnalyze_AutoTitleRenameErrorIgnored(t *testing.T) {
+	fs := &fakeSummarizer{sections: defaultSections(), title: "發版流程"}
+	uc := NewProcessUC(ProcessDeps{Meetings: &processFakeRepo{}, Summarizer: fs, Renamer: failingRenamer{}})
+	if err := uc.generateSummarySections(context.Background(), domainmeeting.Meeting{ID: uuid.New(), UserID: uuid.New()}); err != nil {
+		t.Fatalf("rename failure must not propagate: %v", err)
+	}
+}
+
+type failingRenamer struct{}
+
+func (failingRenamer) Rename(context.Context, uuid.UUID, uuid.UUID, string) (domainmeeting.Meeting, error) {
+	return domainmeeting.Meeting{}, errors.New("db down")
+}
+
+func TestCleanAutoTitle(t *testing.T) {
+	cases := map[string]string{
+		"  發版流程\n與規範 ":          "發版流程 與規範",
+		"「週末旅遊」":                "週末旅遊",
+		"\"Go 面試\"":             "Go 面試",
+		"":                      "",
+		strings.Repeat("字", 50): strings.Repeat("字", 40),
+	}
+	for in, want := range cases {
+		if got := cleanAutoTitle(in); got != want {
+			t.Errorf("cleanAutoTitle(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

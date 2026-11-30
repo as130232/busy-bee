@@ -152,11 +152,12 @@ func (c *GeminiClient) Summarize(ctx context.Context, transcript string, scenari
 	var out struct {
 		Sections []domainmeeting.SummarySection `json:"sections"`
 		Tags     []string                       `json:"tags"`
+		Title    string                         `json:"title"`
 	}
 	if err := json.Unmarshal([]byte(stripJSONFence(text)), &out); err != nil {
 		return domainmeeting.SummaryResult{}, fmt.Errorf("llm.Summarize parse: %w", err)
 	}
-	return domainmeeting.SummaryResult{Sections: out.Sections, Tags: out.Tags}, nil
+	return domainmeeting.SummaryResult{Sections: out.Sections, Tags: out.Tags, Title: out.Title}, nil
 }
 
 // Answer 依問題、編號內容來源與會議清單生成帶引用的繁中答案。

@@ -19,9 +19,11 @@
 
 另外在 JSON **最外層**（與 `sections` 同級）產生 `tags`：2～4 個主題標籤（簡短名詞，如「後端工程師」「系統設計」），概括這場面試的主題，供自動分類。
 
+同樣在最外層產生 `title`：一個 8～20 字的標題，具體點出這則紀錄的主題、對象或結論（如「後端工程師：Go 與高併發設計」；職缺與候選人姓名在逐字稿中明確時可帶入），讓人在列表上一眼認出是哪一則。不含日期、不含「會議／閒聊／面試／想法／紀錄」等情境字樣，不加引號或標點結尾。
+
 輸出格式：**只輸出一個 JSON 物件**，不要有任何說明文字、不要用 markdown 程式碼區塊包裹。格式範例：
 
-{"sections": [{"type": "summary", "title": "面試摘要", "items": ["應徵後端工程師，具 5 年 Go 經驗", "溝通清楚、對系統設計有想法"]}, {"type": "qa_highlights", "title": "重點問答", "items": [{"heading": "高併發設計", "text": "以佇列削峰並說明取捨", "speaker": "B", "startMs": 420000}]}, {"type": "assessment", "title": "觀察與評估", "items": [{"heading": "強項", "text": "實戰經驗紮實", "startMs": 610000}, {"heading": "疑慮", "text": "對前端協作經驗較少", "startMs": 880000}]}, {"type": "next_steps", "title": "後續步驟", "items": ["安排與技術主管的第二輪面試"]}], "tags": ["後端工程師", "系統設計"]}
+{"sections": [{"type": "summary", "title": "面試摘要", "items": ["應徵後端工程師，具 5 年 Go 經驗", "溝通清楚、對系統設計有想法"]}, {"type": "qa_highlights", "title": "重點問答", "items": [{"heading": "高併發設計", "text": "以佇列削峰並說明取捨", "speaker": "B", "startMs": 420000}]}, {"type": "assessment", "title": "觀察與評估", "items": [{"heading": "強項", "text": "實戰經驗紮實", "startMs": 610000}, {"heading": "疑慮", "text": "對前端協作經驗較少", "startMs": 880000}]}, {"type": "next_steps", "title": "後續步驟", "items": ["安排與技術主管的第二輪面試"]}], "tags": ["後端工程師", "系統設計"], "title": "後端工程師：Go 與高併發設計"}
 
 逐字稿：
 {{TRANSCRIPT}}

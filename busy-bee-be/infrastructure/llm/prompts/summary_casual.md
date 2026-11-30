@@ -18,9 +18,11 @@
 
 另外在 JSON **最外層**（與 `sections` 同級）產生 `tags`：2～4 個主題標籤（簡短名詞，如「週末旅遊」「美食」），概括這段對話的主題，供自動分類。
 
+同樣在最外層產生 `title`：一個 8～20 字的標題，具體點出這則紀錄的主題、對象或結論（如「週末海邊旅遊與住宿規劃」），讓人在列表上一眼認出是哪一則。不含日期、不含「會議／閒聊／面試／想法／紀錄」等情境字樣，不加引號或標點結尾。
+
 輸出格式：**只輸出一個 JSON 物件**，不要有任何說明文字、不要用 markdown 程式碼區塊包裹。格式範例：
 
-{"sections": [{"type": "key_points", "title": "重點摘要", "items": [{"text": "聊到週末旅遊的規劃", "startMs": 15000}, {"text": "比較了兩個住宿選項", "startMs": 92000}]}, {"type": "conclusions", "title": "結論", "items": [{"text": "決定選靠海的民宿", "startMs": 168000}]}, {"type": "todos", "title": "後續待辦", "items": ["週三前訂房"]}], "tags": ["週末旅遊", "住宿選擇"]}
+{"sections": [{"type": "key_points", "title": "重點摘要", "items": [{"text": "聊到週末旅遊的規劃", "startMs": 15000}, {"text": "比較了兩個住宿選項", "startMs": 92000}]}, {"type": "conclusions", "title": "結論", "items": [{"text": "決定選靠海的民宿", "startMs": 168000}]}, {"type": "todos", "title": "後續待辦", "items": ["週三前訂房"]}], "tags": ["週末旅遊", "住宿選擇"], "title": "週末海邊旅遊與住宿規劃"}
 
 逐字稿：
 {{TRANSCRIPT}}

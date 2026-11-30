@@ -57,7 +57,7 @@ type ProcessDeps struct {
 	Saver      ExtractionSaver
 	Indexer    MeetingIndexer             // 選填；nil 時跳過語意索引
 	Fetcher    domainmeeting.AudioFetcher // 選填；匯入來源（SourceURL）抓取音訊，nil 時跳過抓取階段
-	Renamer    TitleRenamer               // 選填；匯入抓取後以來源標題更新會議標題
+	Renamer    TitleRenamer               // 選填；匯入抓取後以來源標題更新、分析後以 AI 標題更新會議標題
 	TagWriter  TagWriter                  // 選填；分析階段寫入 AI 自動標籤
 	Contexts   ContextLister              // 選填；會前資料（F-LIVE）→ STT 術語與摘要/行動項背景資料
 }
@@ -67,7 +67,7 @@ type ContextLister interface {
 	List(ctx context.Context, meetingID, userID uuid.UUID) ([]domainmc.Context, error)
 }
 
-// TitleRenamer 匯入抓取後以來源標題（如 YouTube 影片名）更新會議標題（ISP，*db.MeetingRepo 滿足）。
+// TitleRenamer 更新會議標題：匯入抓取後用來源標題（如 YouTube 影片名）、分析後用 AI 標題（ISP，*db.MeetingRepo 滿足）。
 type TitleRenamer interface {
 	Rename(ctx context.Context, id, userID uuid.UUID, title string) (domainmeeting.Meeting, error)
 }
@@ -299,7 +299,28 @@ func (uc *ProcessUC) generateSummarySections(ctx context.Context, m domainmeetin
 			}
 		}
 	}
+
+	// AI 自動標題（best-effort）：以內容重點取代預設名（如「會議錄音 日期」），使用者不滿意可再手動改。
+	// 匯入會議已用來源標題（YouTube/Podcast），不覆蓋。
+	if uc.renamer != nil && m.SourceURL == "" {
+		if title := cleanAutoTitle(res.Title); title != "" {
+			if _, rerr := uc.renamer.Rename(ctx, m.ID, m.UserID, title); rerr != nil {
+				slog.WarnContext(ctx, "meeting.process.autotitle_failed", "meeting_id", m.ID, "err", rerr)
+			}
+		}
+	}
 	return nil
+}
+
+// cleanAutoTitle 清洗 AI 標題：去換行、去頭尾空白與引號、截長（上限 40 字）。
+func cleanAutoTitle(title string) string {
+	const maxAutoTitle = 40
+	title = strings.Join(strings.Fields(title), " ")
+	title = strings.Trim(title, " \"'「」『』“”")
+	if r := []rune(title); len(r) > maxAutoTitle {
+		title = string(r[:maxAutoTitle])
+	}
+	return strings.TrimSpace(title)
 }
 
 // cleanAutoTags 清洗 AI 標籤：去空白、截長、去重、上限 5 個。

@@ -140,10 +140,11 @@ type Summarizer interface {
 	Summarize(ctx context.Context, transcript string, scenario Scenario, background string) (SummaryResult, error)
 }
 
-// SummaryResult 摘要結果：結構化區塊 + AI 建議的主題標籤（自動分類，與手動標籤共用同一欄位）。
+// SummaryResult 摘要結果：結構化區塊 + AI 建議的主題標籤（自動分類，與手動標籤共用同一欄位）+ AI 建議的會議標題。
 type SummaryResult struct {
 	Sections []SummarySection
 	Tags     []string
+	Title    string
 }
 
 type Meeting struct {

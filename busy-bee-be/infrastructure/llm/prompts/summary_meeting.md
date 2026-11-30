@@ -27,9 +27,11 @@
 
 另外在 JSON **最外層**（與 `sections` 同級）產生 `tags`：2～4 個主題標籤（簡短名詞，如「發版流程」「權限管理」），概括這則紀錄的主題，供自動分類。
 
+同樣在最外層產生 `title`：一個 8～20 字的標題，具體點出這則紀錄的主題、對象或結論（如「發版流程與 API 相容規範」），讓人在列表上一眼認出是哪一則。不含日期、不含「會議／閒聊／面試／想法／紀錄」等情境字樣，不加引號或標點結尾。
+
 輸出格式：**只輸出一個 JSON 物件**，不要有任何說明文字、不要用 markdown 程式碼區塊包裹。格式範例：
 
-{"sections": [{"type": "summary", "title": "摘要", "items": ["每天 16:00 從 develop 切 snapshot 部署 Stage 給 QA 驗證，隔日 11:00 發佈 Production", "每週三 16:00 為當週最後 merge 期限，逾時延到下週一發布"]}, {"type": "decisions", "title": "決議事項", "items": [{"heading": "週三 16:00 前合併當週版本", "text": "週三 16:00 為當週發版最後期限，之後的異動一律延到下週一；非緊急不得走 Quick Release", "startMs": 125000}]}, {"type": "details", "title": "流程與規範細節", "items": [{"heading": "每日發版流程", "text": "① 16:00 切 snapshot → ② 自動部署 Stage → ③ QA 當日驗證 → ④ 隔日 11:00 由權限人員發佈 Production", "startMs": 60000}]}, {"type": "topics", "title": "討論主題", "items": [{"heading": "API 向下相容", "text": "App 不強制更新，API 欄位不可直接移除或改型別，需保留舊欄位並以新欄位擴充；舉例訂單 API 曾因移除欄位導致舊版閃退", "speaker": "A", "startMs": 305000}]}, {"type": "open_questions", "title": "待確認事項", "items": [{"heading": "Quick Release 審核人", "text": "提到需經權限人員核准，但未確認由誰負責（語音不清，待確認）", "startMs": 410000}]}], "tags": ["發版流程", "API 相容性"]}
+{"sections": [{"type": "summary", "title": "摘要", "items": ["每天 16:00 從 develop 切 snapshot 部署 Stage 給 QA 驗證，隔日 11:00 發佈 Production", "每週三 16:00 為當週最後 merge 期限，逾時延到下週一發布"]}, {"type": "decisions", "title": "決議事項", "items": [{"heading": "週三 16:00 前合併當週版本", "text": "週三 16:00 為當週發版最後期限，之後的異動一律延到下週一；非緊急不得走 Quick Release", "startMs": 125000}]}, {"type": "details", "title": "流程與規範細節", "items": [{"heading": "每日發版流程", "text": "① 16:00 切 snapshot → ② 自動部署 Stage → ③ QA 當日驗證 → ④ 隔日 11:00 由權限人員發佈 Production", "startMs": 60000}]}, {"type": "topics", "title": "討論主題", "items": [{"heading": "API 向下相容", "text": "App 不強制更新，API 欄位不可直接移除或改型別，需保留舊欄位並以新欄位擴充；舉例訂單 API 曾因移除欄位導致舊版閃退", "speaker": "A", "startMs": 305000}]}, {"type": "open_questions", "title": "待確認事項", "items": [{"heading": "Quick Release 審核人", "text": "提到需經權限人員核准，但未確認由誰負責（語音不清，待確認）", "startMs": 410000}]}], "tags": ["發版流程", "API 相容性"], "title": "發版流程與 API 相容規範"}
 
 逐字稿：
 {{TRANSCRIPT}}

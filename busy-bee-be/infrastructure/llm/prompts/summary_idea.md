@@ -19,9 +19,11 @@
 
 另外在 JSON **最外層**（與 `sections` 同級）產生 `tags`：2～4 個主題標籤（簡短名詞，如「語音筆記」「AI 產品」），概括這個想法的主題，供自動分類。
 
+同樣在最外層產生 `title`：一個 8～20 字的標題，具體點出這則紀錄的主題、對象或結論（如「依情境切換摘要模板的錄音 App」），讓人在列表上一眼認出是哪一則。不含日期、不含「會議／閒聊／面試／想法／紀錄」等情境字樣，不加引號或標點結尾。
+
 輸出格式：**只輸出一個 JSON 物件**，不要有任何說明文字、不要用 markdown 程式碼區塊包裹。格式範例：
 
-{"sections": [{"type": "idea_summary", "title": "想法摘要", "items": [{"text": "做一個依情境自動切換摘要模板的錄音 App", "startMs": 8000}, {"text": "想法情境要能擴充與分析", "startMs": 46000}]}, {"type": "expansion", "title": "延伸與擴充", "items": [{"heading": "跨想法關聯", "text": "把多則想法用標籤/向量串起來，形成靈感圖譜"}, {"heading": "協作評論", "text": "分享單則想法讓他人補充與投票"}]}, {"type": "pros_cons", "title": "優缺點", "items": [{"heading": "優點", "text": "捕捉靈感零摩擦、AI 立即回饋"}, {"heading": "缺點", "text": "生成內容品質不穩、需人工篩選"}]}, {"type": "risks", "title": "潛在問題與風險", "items": [{"heading": "幻覺風險", "text": "AI 擴充可能離題或不可行，需明確標示為建議"}, {"heading": "成本", "text": "生成型輸出 token 較多，量大時費用上升"}]}, {"type": "next_steps", "title": "建議下一步", "items": ["先用 5 則真實想法試跑，人工評估擴充品質", "確認每次生成的成本上限"]}], "tags": ["語音筆記", "AI 產品"]}
+{"sections": [{"type": "idea_summary", "title": "想法摘要", "items": [{"text": "做一個依情境自動切換摘要模板的錄音 App", "startMs": 8000}, {"text": "想法情境要能擴充與分析", "startMs": 46000}]}, {"type": "expansion", "title": "延伸與擴充", "items": [{"heading": "跨想法關聯", "text": "把多則想法用標籤/向量串起來，形成靈感圖譜"}, {"heading": "協作評論", "text": "分享單則想法讓他人補充與投票"}]}, {"type": "pros_cons", "title": "優缺點", "items": [{"heading": "優點", "text": "捕捉靈感零摩擦、AI 立即回饋"}, {"heading": "缺點", "text": "生成內容品質不穩、需人工篩選"}]}, {"type": "risks", "title": "潛在問題與風險", "items": [{"heading": "幻覺風險", "text": "AI 擴充可能離題或不可行，需明確標示為建議"}, {"heading": "成本", "text": "生成型輸出 token 較多，量大時費用上升"}]}, {"type": "next_steps", "title": "建議下一步", "items": ["先用 5 則真實想法試跑，人工評估擴充品質", "確認每次生成的成本上限"]}], "tags": ["語音筆記", "AI 產品"], "title": "依情境切換摘要模板的錄音 App"}
 
 逐字稿：
 {{TRANSCRIPT}}
