@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 const panelBase =
@@ -13,6 +13,7 @@ const panelBase =
  * Portal 到 body 後 fixed 永遠相對視窗，點擊即彈出。
  *
  * 開啟時鎖背景捲動並支援 Esc 關閉。`className` 可附加到面板（如需可捲動內容）。
+ * iOS 鍵盤彈出時不會縮小版面，貼底面板會被鍵盤蓋住，故依 visualViewport 上移並限制高度（useKeyboardInset）。
  */
 export function Sheet({
   onClose,
@@ -36,13 +37,40 @@ export function Sheet({
     }
   }, [onClose])
 
+  const inset = useKeyboardInset()
+  // 只在鍵盤彈出時加 inline 樣式，避免覆蓋桌機置中（sm:bottom-auto）
+  const style: CSSProperties | undefined = inset
+    ? { bottom: inset.bottom, maxHeight: inset.maxHeight, overflowY: 'auto', paddingBottom: '1.25rem' }
+    : undefined
+
   return createPortal(
     <>
       <div className="animate-fade-in fixed inset-0 z-40 bg-black/50" onClick={onClose} />
-      <div className={`${panelBase} ${className}`} role="dialog" aria-modal="true">
+      <div className={`${panelBase} ${className}`} style={style} role="dialog" aria-modal="true">
         {children}
       </div>
     </>,
     document.body,
   )
+}
+
+/** 鍵盤（或其他遮擋）佔掉的視窗底部高度；無遮擋時回傳 null。 */
+function useKeyboardInset(): { bottom: number; maxHeight: number } | null {
+  const [inset, setInset] = useState<{ bottom: number; maxHeight: number } | null>(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const update = () => {
+      const bottom = Math.round(window.innerHeight - vv.height - vv.offsetTop)
+      setInset(bottom > 0 ? { bottom, maxHeight: Math.round(vv.height) } : null)
+    }
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [])
+  return inset
 }
