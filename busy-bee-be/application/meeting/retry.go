@@ -13,12 +13,13 @@ import (
 
 // RetryUC 手動重跑失敗的會議：failed → pending 並重新排入佇列。
 type RetryUC struct {
-	repo  domainmeeting.Repository
-	queue domainmeeting.TaskQueue
+	repo     domainmeeting.Repository
+	queue    domainmeeting.TaskQueue
+	notifier domainmeeting.StatusNotifier // 選填；nil 時不發布
 }
 
-func NewRetryUC(repo domainmeeting.Repository, queue domainmeeting.TaskQueue) *RetryUC {
-	return &RetryUC{repo: repo, queue: queue}
+func NewRetryUC(repo domainmeeting.Repository, queue domainmeeting.TaskQueue, notifier domainmeeting.StatusNotifier) *RetryUC {
+	return &RetryUC{repo: repo, queue: queue, notifier: notifier}
 }
 
 func (uc *RetryUC) Execute(ctx context.Context, userID, meetingID uuid.UUID) (domainmeeting.Meeting, error) {
@@ -39,6 +40,10 @@ func (uc *RetryUC) Execute(ctx context.Context, userID, meetingID uuid.UUID) (do
 			return domainmeeting.Meeting{}, apperr.New(errcode.Conflict)
 		}
 		return domainmeeting.Meeting{}, apperr.Wrap(err, errcode.Internal)
+	}
+	// 狀態變更須發布事件（AGENTS.md Worker 規範）：其他裝置/分頁的列表才會即時從「失敗」變「排隊中」
+	if uc.notifier != nil {
+		uc.notifier.NotifyStatus(ctx, domainmeeting.StatusEvent{MeetingID: m.ID, UserID: userID, Status: m.Status})
 	}
 	if err := uc.queue.EnqueueProcessMeeting(ctx, m.ID); err != nil {
 		return domainmeeting.Meeting{}, apperr.Wrap(err, errcode.Internal)

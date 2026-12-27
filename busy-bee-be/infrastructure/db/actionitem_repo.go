@@ -2,13 +2,18 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	domainactionitem "github.com/as130232/busy-bee/busy-bee-be/domain/actionitem"
 	"github.com/as130232/busy-bee/busy-bee-be/infrastructure/db/sqlcgen"
+	"github.com/as130232/busy-bee/busy-bee-be/pkg/apperr"
+	"github.com/as130232/busy-bee/busy-bee-be/pkg/consts/errcode"
 )
 
 // ActionItemRepo 以 sqlc 實作 domain/actionitem.Repository。
@@ -85,16 +90,17 @@ func (r *ActionItemRepo) ListPendingForUser(ctx context.Context, userID uuid.UUI
 	for i, row := range rows {
 		out[i] = domainactionitem.PendingItem{
 			ActionItem: domainactionitem.ActionItem{
-				ID:          row.ID,
-				MeetingID:   row.MeetingID,
-				UserID:      row.UserID,
-				Description: row.Description,
-				Assignee:    row.Assignee,
-				DueText:     row.DueText,
-				DueAt:       row.DueAt,
-				RemindedAt:  row.RemindedAt,
-				Done:        row.Done,
-				CreatedAt:   row.CreatedAt,
+				ID:              row.ID,
+				MeetingID:       row.MeetingID,
+				UserID:          row.UserID,
+				Description:     row.Description,
+				Assignee:        row.Assignee,
+				DueText:         row.DueText,
+				DueAt:           row.DueAt,
+				RemindedAt:      row.RemindedAt,
+				RemindBeforeMin: int(row.RemindBeforeMin),
+				Done:            row.Done,
+				CreatedAt:       row.CreatedAt,
 			},
 			MeetingTitle: row.MeetingTitle,
 		}
@@ -112,16 +118,17 @@ func (r *ActionItemRepo) ListDueReminders(ctx context.Context) ([]domainactionit
 	for i, row := range rows {
 		out[i] = domainactionitem.PendingItem{
 			ActionItem: domainactionitem.ActionItem{
-				ID:          row.ID,
-				MeetingID:   row.MeetingID,
-				UserID:      row.UserID,
-				Description: row.Description,
-				Assignee:    row.Assignee,
-				DueText:     row.DueText,
-				DueAt:       row.DueAt,
-				RemindedAt:  row.RemindedAt,
-				Done:        row.Done,
-				CreatedAt:   row.CreatedAt,
+				ID:              row.ID,
+				MeetingID:       row.MeetingID,
+				UserID:          row.UserID,
+				Description:     row.Description,
+				Assignee:        row.Assignee,
+				DueText:         row.DueText,
+				DueAt:           row.DueAt,
+				RemindedAt:      row.RemindedAt,
+				RemindBeforeMin: int(row.RemindBeforeMin),
+				Done:            row.Done,
+				CreatedAt:       row.CreatedAt,
 			},
 			MeetingTitle: row.MeetingTitle,
 		}
@@ -129,10 +136,37 @@ func (r *ActionItemRepo) ListDueReminders(ctx context.Context) ([]domainactionit
 	return out, nil
 }
 
-// MarkReminded 標記行動項已推播到期提醒（防重複）。
-func (r *ActionItemRepo) MarkReminded(ctx context.Context, id uuid.UUID) error {
-	if err := r.q.MarkActionItemReminded(ctx, id); err != nil {
-		return fmt.Errorf("db.MarkActionItemReminded: %w", err)
+func (r *ActionItemRepo) UpdateReminder(ctx context.Context, id, userID uuid.UUID, settings domainactionitem.ReminderSettings) (domainactionitem.ActionItem, error) {
+	row, err := r.q.UpdateActionItemReminder(ctx, sqlcgen.UpdateActionItemReminderParams{
+		ID: id, UserID: userID, Deadline: settings.DueAt, LeadMinutes: int32(settings.BeforeMin),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domainactionitem.ActionItem{}, domainactionitem.ErrNotFound
+	}
+	if err != nil {
+		return domainactionitem.ActionItem{}, apperr.Wrap(err, errcode.Internal)
+	}
+	return toDomainActionItem(row), nil
+}
+
+func (r *ActionItemRepo) ClaimReminder(ctx context.Context, item domainactionitem.ActionItem) (*time.Time, error) {
+	claimed, err := r.q.ClaimActionItemReminder(ctx, sqlcgen.ClaimActionItemReminderParams{
+		ID: item.ID, UserID: item.UserID, DueAt: item.DueAt, RemindBeforeMin: int32(item.RemindBeforeMin),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, apperr.Wrap(err, errcode.Internal)
+	}
+	return claimed, nil
+}
+
+func (r *ActionItemRepo) ReleaseReminder(ctx context.Context, item domainactionitem.ActionItem, claimedAt time.Time) error {
+	if err := r.q.ReleaseActionItemReminder(ctx, sqlcgen.ReleaseActionItemReminderParams{
+		ID: item.ID, UserID: item.UserID, RemindedAt: &claimedAt,
+	}); err != nil {
+		return apperr.Wrap(err, errcode.Internal)
 	}
 	return nil
 }
@@ -176,17 +210,18 @@ func (r *ActionItemRepo) UpdateDescription(ctx context.Context, id, userID uuid.
 
 func toDomainActionItem(row sqlcgen.ActionItem) domainactionitem.ActionItem {
 	return domainactionitem.ActionItem{
-		ID:          row.ID,
-		MeetingID:   row.MeetingID,
-		UserID:      row.UserID,
-		Description: row.Description,
-		Assignee:    row.Assignee,
-		DueText:     row.DueText,
-		DueAt:       row.DueAt,
-		RemindedAt:  row.RemindedAt,
-		Done:        row.Done,
-		Source:      row.Source,
-		Edited:      row.Edited,
-		CreatedAt:   row.CreatedAt,
+		ID:              row.ID,
+		MeetingID:       row.MeetingID,
+		UserID:          row.UserID,
+		Description:     row.Description,
+		Assignee:        row.Assignee,
+		DueText:         row.DueText,
+		DueAt:           row.DueAt,
+		RemindedAt:      row.RemindedAt,
+		RemindBeforeMin: int(row.RemindBeforeMin),
+		Done:            row.Done,
+		Source:          row.Source,
+		Edited:          row.Edited,
+		CreatedAt:       row.CreatedAt,
 	}
 }

@@ -29,9 +29,10 @@ const (
 const MaxAttempts = 2
 
 var (
-	ErrNotFound       = errors.New("correction: not found")
-	ErrStatusConflict = errors.New("correction: status conflict")
-	ErrActiveExists   = errors.New("correction: active correction exists")
+	ErrNotFound         = errors.New("correction: not found")
+	ErrStatusConflict   = errors.New("correction: status conflict")
+	ErrAudioUnavailable = errors.New("correction: audio unavailable")
+	ErrActiveExists     = errors.New("correction: active correction exists")
 	// ErrBadOutput 模型輸出無法解析；ExecuteUC 視為該段無修改（不重試、不扣額外費用）。
 	ErrBadOutput = errors.New("correction: bad model output")
 )

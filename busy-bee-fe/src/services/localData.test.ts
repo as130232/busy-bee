@@ -7,7 +7,9 @@ describe('clearLocalUserData', () => {
   it('清掉問答紀錄但保留主題偏好', () => {
     localStorage.setItem(QA_STORAGE_KEY, '{"question":"q"}')
     localStorage.setItem('theme', 'dark')
+    localStorage.setItem('bb:review:user:bookmarks', 'private')
     clearLocalUserData()
+    expect(localStorage.getItem('bb:review:user:bookmarks')).toBeNull()
     expect(localStorage.getItem(QA_STORAGE_KEY)).toBeNull()
     expect(localStorage.getItem('theme')).toBe('dark')
   })

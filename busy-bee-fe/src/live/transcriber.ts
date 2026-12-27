@@ -69,6 +69,7 @@ export class LiveTranscriber {
   private failures = 0
   private lastSend = Date.now()
   private stopped = false
+  private connection = 0
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private keepAliveTimer: ReturnType<typeof setInterval> | undefined
   private readonly maxBufferBytes: number
@@ -83,6 +84,7 @@ export class LiveTranscriber {
   }
 
   async start(): Promise<void> {
+    if (this.stopped || this.keepAliveTimer) return
     this.keepAliveTimer = setInterval(() => this.keepAlive(), KEEPALIVE_CHECK_MS)
     await this.connect('connecting')
   }
@@ -106,7 +108,8 @@ export class LiveTranscriber {
 
   /** 以新參數（如新增會前資料後的術語）重開連線；期間音訊暫存補送，不掉字。 */
   async reconnect(): Promise<void> {
-    if (this.stopped) return
+    if (this.stopped || !this.keepAliveTimer) return
+    clearTimeout(this.retryTimer)
     this.closeSocket()
     await this.connect('connecting')
   }
@@ -124,11 +127,13 @@ export class LiveTranscriber {
 
   private async connect(state: TranscriberState): Promise<void> {
     if (this.stopped) return
+    const attempt = ++this.connection
     this.opts.onState(state)
     let tok: TokenInfo
     try {
       tok = await this.opts.getToken()
     } catch (e) {
+      if (this.stopped || attempt !== this.connection) return
       if (e instanceof ApiError && e.errCode === 42902) {
         this.giveUp('quota')
         return
@@ -136,8 +141,14 @@ export class LiveTranscriber {
       this.scheduleRetry()
       return
     }
-    if (this.stopped) return
-    const ws = this.createSocket(buildListenURL(tok, this.opts.sampleRate), ['bearer', tok.accessToken])
+    if (this.stopped || attempt !== this.connection) return
+    let ws: SocketLike
+    try {
+      ws = this.createSocket(buildListenURL(tok, this.opts.sampleRate), ['bearer', tok.accessToken])
+    } catch {
+      this.scheduleRetry()
+      return
+    }
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     ws.onopen = () => {
@@ -153,7 +164,9 @@ export class LiveTranscriber {
         this.droppedBytes = 0
       }
     }
-    ws.onmessage = (e) => this.handleMessage(e.data)
+    ws.onmessage = (e) => {
+      if (ws === this.ws && !this.stopped) this.handleMessage(e.data)
+    }
     ws.onerror = () => {
       /* 交給 onclose 處理重連 */
     }
@@ -215,6 +228,7 @@ export class LiveTranscriber {
     this.ws = null
     if (ws) {
       ws.onclose = null
+      ws.onmessage = null
       try {
         ws.close()
       } catch {

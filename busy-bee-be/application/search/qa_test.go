@@ -23,30 +23,37 @@ type qaRetriever struct {
 	err    error
 }
 
-func (r qaRetriever) SearchSimilarForQA(context.Context, uuid.UUID, []float32, int) ([]domainsearch.RetrievedChunk, error) {
+func (r qaRetriever) SearchSimilarForQA(context.Context, uuid.UUID, []float32, int, []uuid.UUID) ([]domainsearch.RetrievedChunk, error) {
 	return r.chunks, r.err
 }
 
 type qaCatalog struct {
+	segments map[uuid.UUID][]domainmeeting.TranscriptSegment
 	meetings []domainmeeting.Meeting
 	err      error
 }
 
-func (c qaCatalog) ListForUser(context.Context, uuid.UUID, string) ([]domainmeeting.Meeting, error) {
+func (c qaCatalog) ListQASegments(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID][]domainmeeting.TranscriptSegment, error) {
+	return c.segments, nil
+}
+
+func (c qaCatalog) ListQACatalog(context.Context, uuid.UUID, []uuid.UUID, int32) ([]domainmeeting.Meeting, error) {
 	return c.meetings, c.err
 }
 
 // qaAnswerer 記錄是否被呼叫與收到的來源/清單，供驗證「無資料不呼叫 LLM」與編號正確。
 type qaAnswerer struct {
 	called   bool
+	history  []string
 	gotSrc   []domainsearch.QASource
 	gotMeets []domainsearch.MeetingBrief
 	answer   string
 	err      error
 }
 
-func (a *qaAnswerer) Answer(_ context.Context, _ string, sources []domainsearch.QASource, meetings []domainsearch.MeetingBrief) (string, error) {
+func (a *qaAnswerer) Answer(_ context.Context, _ string, history []string, sources []domainsearch.QASource, meetings []domainsearch.MeetingBrief) (string, error) {
 	a.called = true
+	a.history = history
 	a.gotSrc = sources
 	a.gotMeets = meetings
 	return a.answer, a.err
@@ -61,7 +68,7 @@ func TestQA_HappyPath_ReturnsAnswerWithSources(t *testing.T) {
 	ans := &qaAnswerer{answer: "定價採基本盤加人頭 [1]，首年目標 300 用戶 [2]。"}
 	uc := NewQAUC(qaEmbedder{vec: []float32{0.1}}, retr, ans, qaCatalog{})
 
-	res, err := uc.Execute(context.Background(), uuid.New(), "定價策略是什麼？")
+	res, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "定價策略是什麼？"})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -91,7 +98,7 @@ func TestQA_BelowThresholdFiltered_Renumbered(t *testing.T) {
 	ans := &qaAnswerer{answer: "答案 [1]"}
 	uc := NewQAUC(qaEmbedder{vec: []float32{0.1}}, retr, ans, qaCatalog{})
 
-	res, err := uc.Execute(context.Background(), uuid.New(), "問題")
+	res, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "問題"})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -112,7 +119,7 @@ func TestQA_NoChunksButCatalog_CallsLLMWithMeetings(t *testing.T) {
 	cat := qaCatalog{meetings: []domainmeeting.Meeting{{ID: uuid.New(), Title: "定價會議"}}}
 	uc := NewQAUC(qaEmbedder{vec: []float32{0.1}}, retr, ans, cat)
 
-	res, err := uc.Execute(context.Background(), uuid.New(), "這週開了什麼會議")
+	res, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "這週開了什麼會議"})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -138,7 +145,7 @@ func TestQA_NoChunksNoCatalog_SkipsLLM(t *testing.T) {
 	ans := &qaAnswerer{answer: "不該被呼叫"}
 	uc := NewQAUC(qaEmbedder{vec: []float32{0.1}}, retr, ans, qaCatalog{})
 
-	res, err := uc.Execute(context.Background(), uuid.New(), "問題")
+	res, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "問題"})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -161,7 +168,7 @@ func TestQA_CatalogError_DegradesToContent(t *testing.T) {
 	ans := &qaAnswerer{answer: "答案 [1]"}
 	uc := NewQAUC(qaEmbedder{vec: []float32{0.1}}, retr, ans, qaCatalog{err: errors.New("db down")})
 
-	res, err := uc.Execute(context.Background(), uuid.New(), "問題")
+	res, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "問題"})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -175,7 +182,7 @@ func TestQA_CatalogError_DegradesToContent(t *testing.T) {
 
 func TestQA_EmbedError_Propagates(t *testing.T) {
 	uc := NewQAUC(qaEmbedder{err: errors.New("boom")}, qaRetriever{}, &qaAnswerer{}, qaCatalog{})
-	if _, err := uc.Execute(context.Background(), uuid.New(), "q"); err == nil {
+	if _, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "q"}); err == nil {
 		t.Fatal("expected error on embed failure")
 	}
 }
@@ -185,7 +192,44 @@ func TestQA_AnswererError_Propagates(t *testing.T) {
 		{MeetingID: uuid.New(), Title: "t", Content: "c", Score: 0.9},
 	}}
 	uc := NewQAUC(qaEmbedder{vec: []float32{0.1}}, retr, &qaAnswerer{err: errors.New("llm down")}, qaCatalog{})
-	if _, err := uc.Execute(context.Background(), uuid.New(), "q"); err == nil {
+	if _, err := uc.Execute(context.Background(), uuid.New(), QAInput{Question: "q"}); err == nil {
 		t.Fatal("expected error on answerer failure")
+	}
+}
+
+func TestQA_ScopeHistoryAndAnchor(t *testing.T) {
+	in, out := uuid.New(), uuid.New()
+	cat := qaCatalog{
+		meetings: []domainmeeting.Meeting{{ID: out, Title: "其他專案"}, {ID: in, Title: "發表會"}},
+		segments: map[uuid.UUID][]domainmeeting.TranscriptSegment{
+			in: {{Text: "開場。"}, {Speaker: "A", Text: "定案。週五上線。", StartMs: 3500}, {Speaker: "B", Text: "好。", StartMs: 8700}},
+		},
+	}
+	ret := qaRetriever{chunks: []domainsearch.RetrievedChunk{
+		{MeetingID: out, Content: "其他資訊", Score: 0.96},
+		{MeetingID: in, Content: "週五上線。B: 好。", Score: 0.8},
+	}}
+	ans := &qaAnswerer{answer: "週五 [1]"}
+	uc := NewQAUC(qaEmbedder{}, ret, ans, cat)
+	res, err := uc.Execute(context.Background(), uuid.New(), QAInput{
+		Question: "哪一天？", History: []string{"上線了嗎？"}, MeetingIDs: []uuid.UUID{in},
+	})
+	if err != nil || len(ans.gotMeets) != 1 || ans.gotMeets[0].Title != "發表會" || len(ans.history) != 1 || len(res.Sources) != 1 {
+		t.Fatalf("範圍、歷史或來源錯誤：%+v %+v %v", res, ans, err)
+	}
+	if s := res.Sources[0]; s.Index != 1 || s.MeetingID != in || s.StartMs == nil || *s.StartMs != 3500 {
+		t.Fatalf("錯誤的時間錨點：%+v", s)
+	}
+}
+
+func TestQA_SourceTimeRejectsAmbiguousAndStale(t *testing.T) {
+	segments := []domainmeeting.TranscriptSegment{{Text: "開場。好。", StartMs: 0}, {Text: "好。", StartMs: 1200}}
+	if start := sourceTime(segments, "開場。"); start == nil || *start != 0 {
+		t.Fatal("零毫秒應保留")
+	}
+	for _, text := range []string{"好。", "已刪除的段落", ""} {
+		if sourceTime(segments, text) != nil {
+			t.Errorf("不應猜測時間：%s", text)
+		}
 	}
 }

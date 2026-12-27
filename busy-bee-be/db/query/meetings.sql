@@ -49,7 +49,12 @@ RETURNING *;
 
 -- name: SetMeetingCompleted :one
 UPDATE meetings
-SET status = 'completed', processed_at = now(), error_message = '', updated_at = now()
+SET status = 'completed', processed_at = now(),
+    audio_expires_at = CASE (SELECT content->>'retention' FROM user_libraries WHERE user_id = meetings.user_id)
+        WHEN 'week' THEN now() + interval '7 days'
+        WHEN 'month' THEN now() + interval '30 days'
+        WHEN 'text' THEN now()
+        ELSE NULL END, error_message = '', updated_at = now()
 WHERE id = $1 AND status = 'analyzing'
 RETURNING *;
 
@@ -100,31 +105,38 @@ RETURNING *;
 
 -- name: RenameMeeting :one
 UPDATE meetings
-SET title = $3, updated_at = now()
+SET title = $3, title_edited = true, updated_at = now()
 WHERE id = $1 AND user_id = $2
 RETURNING *;
 
 -- name: UpdateMeetingTags :one
 UPDATE meetings
-SET tags = $3, updated_at = now()
+SET tags = $3, tags_edited = true, updated_at = now()
 WHERE id = $1 AND user_id = $2
 RETURNING *;
 
 -- name: DeleteMeeting :one
-DELETE FROM meetings
-WHERE id = $1 AND user_id = $2
-RETURNING audio_gcs_path;
+WITH removed AS (
+    DELETE FROM meetings WHERE meetings.id = $1 AND meetings.user_id = $2
+    RETURNING audio_gcs_path, user_id, live_started_at, live_seconds
+), usage_saved AS (
+    INSERT INTO removed_live_usage (user_id, month_start, seconds)
+    SELECT removed.user_id, date_trunc('month', live_started_at AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei', live_seconds
+    FROM removed WHERE live_started_at IS NOT NULL AND live_seconds > 0
+    ON CONFLICT ON CONSTRAINT removed_live_usage_pkey DO UPDATE SET seconds = removed_live_usage.seconds + EXCLUDED.seconds
+)
+SELECT audio_gcs_path FROM removed;
 
 -- name: CreateLiveMeeting :one
 -- 即時會議（F-LIVE）：建立即為 live，音檔路徑先決定（結束後直傳 GCS）。
-INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, live_started_at)
-VALUES ($1, $2, $3, 'live', $4, $5, now())
+INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, live_started_at, project_id, temporary_live)
+VALUES ($1, $2, $3, 'live', $4, $5, now(), $6, $7)
 RETURNING *;
 
 -- name: StartLiveFromScheduled :one
 -- 從排程開始即時會議：補音檔路徑、標記已提醒（避免結束回到 scheduled 後又被提醒）。
 UPDATE meetings
-SET status = 'live', audio_gcs_path = $3, live_started_at = now(), reminded_at = COALESCE(reminded_at, now()), updated_at = now()
+SET status = 'live', audio_gcs_path = $3, project_id = COALESCE(NULLIF(sqlc.arg(project_id)::text, ''), project_id), live_started_at = now(), reminded_at = COALESCE(reminded_at, now()), updated_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'scheduled'
 RETURNING *;
 
@@ -135,9 +147,10 @@ WHERE id = $1 AND user_id = $2 AND status = 'live'
 RETURNING *;
 
 -- name: SumLiveSecondsSince :one
-SELECT COALESCE(SUM(live_seconds), 0)::bigint AS total
+SELECT (COALESCE(SUM(live_seconds), 0) + COALESCE(
+    (SELECT SUM(seconds) FROM removed_live_usage WHERE removed_live_usage.user_id=$1 AND month_start >= sqlc.arg(since)), 0))::bigint AS total
 FROM meetings
-WHERE user_id = $1 AND live_started_at >= sqlc.arg(since);
+WHERE meetings.user_id = $1 AND live_started_at >= sqlc.arg(since);
 
 -- name: FinishLiveMeeting :one
 -- 結束即時會議：存會議中筆記，回到 scheduled（待上傳音訊），之後走既有 complete-upload。

@@ -54,6 +54,13 @@ describe('TranscriptReplaceSheet', () => {
     expect(screen.getByText('逐字稿 2 處')).toBeInTheDocument()
   })
 
+  it('逐字稿找不到、只有摘要符合時明確提醒', async () => {
+    replace.mockResolvedValue({ meeting, counts: { transcript: 0, summary: 2, actionItems: 0 } })
+    render(<TranscriptReplaceSheet meeting={meeting} onClose={() => {}} onDone={() => {}} />)
+    await fill('DBA', 'DVA')
+    expect(screen.getByRole('alert')).toHaveTextContent('逐字稿裡找不到「DBA」')
+  })
+
   it('沒有符合時顯示提示且不能送出', async () => {
     replace.mockResolvedValue({ meeting, counts: { transcript: 0, summary: 0, actionItems: 0 } })
     render(<TranscriptReplaceSheet meeting={meeting} onClose={() => {}} onDone={() => {}} />)

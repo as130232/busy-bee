@@ -16,7 +16,7 @@ const addMeetingLiveSeconds = `-- name: AddMeetingLiveSeconds :one
 UPDATE meetings
 SET live_seconds = live_seconds + $3::int, updated_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'live'
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type AddMeetingLiveSecondsParams struct {
@@ -54,22 +54,31 @@ func (q *Queries) AddMeetingLiveSeconds(ctx context.Context, arg AddMeetingLiveS
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const createLiveMeeting = `-- name: CreateLiveMeeting :one
-INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, live_started_at)
-VALUES ($1, $2, $3, 'live', $4, $5, now())
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, live_started_at, project_id, temporary_live)
+VALUES ($1, $2, $3, 'live', $4, $5, now(), $6, $7)
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type CreateLiveMeetingParams struct {
-	UserID       uuid.UUID
-	Title        string
-	AudioGcsPath string
-	Scenario     string
-	Language     string
+	UserID        uuid.UUID
+	Title         string
+	AudioGcsPath  string
+	Scenario      string
+	Language      string
+	ProjectID     string
+	TemporaryLive bool
 }
 
 // 即時會議（F-LIVE）：建立即為 live，音檔路徑先決定（結束後直傳 GCS）。
@@ -80,6 +89,8 @@ func (q *Queries) CreateLiveMeeting(ctx context.Context, arg CreateLiveMeetingPa
 		arg.AudioGcsPath,
 		arg.Scenario,
 		arg.Language,
+		arg.ProjectID,
+		arg.TemporaryLive,
 	)
 	var i Meeting
 	err := row.Scan(
@@ -108,6 +119,13 @@ func (q *Queries) CreateLiveMeeting(ctx context.Context, arg CreateLiveMeetingPa
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -115,7 +133,7 @@ func (q *Queries) CreateLiveMeeting(ctx context.Context, arg CreateLiveMeetingPa
 const createMeeting = `-- name: CreateMeeting :one
 INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, scheduled_at, remind_before_min, source_url)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type CreateMeetingParams struct {
@@ -169,6 +187,13 @@ func (q *Queries) CreateMeeting(ctx context.Context, arg CreateMeetingParams) (M
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -176,7 +201,7 @@ func (q *Queries) CreateMeeting(ctx context.Context, arg CreateMeetingParams) (M
 const createScheduledMeeting = `-- name: CreateScheduledMeeting :one
 INSERT INTO meetings (user_id, title, status, scenario, language, scheduled_at, remind_before_min)
 VALUES ($1, $2, 'scheduled', $3, $4, $5, $6)
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type CreateScheduledMeetingParams struct {
@@ -224,14 +249,28 @@ func (q *Queries) CreateScheduledMeeting(ctx context.Context, arg CreateSchedule
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const deleteMeeting = `-- name: DeleteMeeting :one
-DELETE FROM meetings
-WHERE id = $1 AND user_id = $2
-RETURNING audio_gcs_path
+WITH removed AS (
+    DELETE FROM meetings WHERE meetings.id = $1 AND meetings.user_id = $2
+    RETURNING audio_gcs_path, user_id, live_started_at, live_seconds
+), usage_saved AS (
+    INSERT INTO removed_live_usage (user_id, month_start, seconds)
+    SELECT removed.user_id, date_trunc('month', live_started_at AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei', live_seconds
+    FROM removed WHERE live_started_at IS NOT NULL AND live_seconds > 0
+    ON CONFLICT ON CONSTRAINT removed_live_usage_pkey DO UPDATE SET seconds = removed_live_usage.seconds + EXCLUDED.seconds
+)
+SELECT audio_gcs_path FROM removed
 `
 
 type DeleteMeetingParams struct {
@@ -250,7 +289,7 @@ const finishLiveMeeting = `-- name: FinishLiveMeeting :one
 UPDATE meetings
 SET live_notes = $3, status = 'scheduled', updated_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'live'
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type FinishLiveMeetingParams struct {
@@ -289,12 +328,19 @@ func (q *Queries) FinishLiveMeeting(ctx context.Context, arg FinishLiveMeetingPa
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const getMeeting = `-- name: GetMeeting :one
-SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at FROM meetings WHERE id = $1
+SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting FROM meetings WHERE id = $1
 `
 
 // 系統層 lookup（worker 處理管線 / 語意索引回填）：以可信 meetingID 取件，
@@ -328,12 +374,19 @@ func (q *Queries) GetMeeting(ctx context.Context, id uuid.UUID) (Meeting, error)
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const getMeetingForUser = `-- name: GetMeetingForUser :one
-SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at FROM meetings WHERE id = $1 AND user_id = $2
+SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting FROM meetings WHERE id = $1 AND user_id = $2
 `
 
 type GetMeetingForUserParams struct {
@@ -370,12 +423,19 @@ func (q *Queries) GetMeetingForUser(ctx context.Context, arg GetMeetingForUserPa
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const listDueReminders = `-- name: ListDueReminders :many
-SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at FROM meetings
+SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting FROM meetings
 WHERE status = 'scheduled'
   AND reminded_at IS NULL
   AND scheduled_at IS NOT NULL
@@ -420,6 +480,13 @@ func (q *Queries) ListDueReminders(ctx context.Context) ([]Meeting, error) {
 			&i.LiveNotes,
 			&i.LiveSeconds,
 			&i.LiveStartedAt,
+			&i.TemporaryLive,
+			&i.ProjectID,
+			&i.SuggestedTitle,
+			&i.TitleEdited,
+			&i.TagsEdited,
+			&i.AudioExpiresAt,
+			&i.AudioDeleting,
 		); err != nil {
 			return nil, err
 		}
@@ -432,7 +499,7 @@ func (q *Queries) ListDueReminders(ctx context.Context) ([]Meeting, error) {
 }
 
 const listMeetingsForUser = `-- name: ListMeetingsForUser :many
-SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at FROM meetings
+SELECT id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting FROM meetings
 WHERE user_id = $1
   AND ($2::text = ''
        OR title ILIKE '%' || $2 || '%'
@@ -482,6 +549,13 @@ func (q *Queries) ListMeetingsForUser(ctx context.Context, arg ListMeetingsForUs
 			&i.LiveNotes,
 			&i.LiveSeconds,
 			&i.LiveStartedAt,
+			&i.TemporaryLive,
+			&i.ProjectID,
+			&i.SuggestedTitle,
+			&i.TitleEdited,
+			&i.TagsEdited,
+			&i.AudioExpiresAt,
+			&i.AudioDeleting,
 		); err != nil {
 			return nil, err
 		}
@@ -530,9 +604,9 @@ func (q *Queries) MarkMeetingReminded(ctx context.Context, id uuid.UUID) error {
 
 const renameMeeting = `-- name: RenameMeeting :one
 UPDATE meetings
-SET title = $3, updated_at = now()
+SET title = $3, title_edited = true, updated_at = now()
 WHERE id = $1 AND user_id = $2
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type RenameMeetingParams struct {
@@ -570,6 +644,13 @@ func (q *Queries) RenameMeeting(ctx context.Context, arg RenameMeetingParams) (M
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -578,7 +659,7 @@ const saveMeetingTranscript = `-- name: SaveMeetingTranscript :one
 UPDATE meetings
 SET transcript = $2, transcript_segments = $3, duration_seconds = $4, updated_at = now()
 WHERE id = $1 AND user_id = $5
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type SaveMeetingTranscriptParams struct {
@@ -624,15 +705,27 @@ func (q *Queries) SaveMeetingTranscript(ctx context.Context, arg SaveMeetingTran
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const setMeetingCompleted = `-- name: SetMeetingCompleted :one
 UPDATE meetings
-SET status = 'completed', processed_at = now(), error_message = '', updated_at = now()
+SET status = 'completed', processed_at = now(),
+    audio_expires_at = CASE (SELECT content->>'retention' FROM user_libraries WHERE user_id = meetings.user_id)
+        WHEN 'week' THEN now() + interval '7 days'
+        WHEN 'month' THEN now() + interval '30 days'
+        WHEN 'text' THEN now()
+        ELSE NULL END, error_message = '', updated_at = now()
 WHERE id = $1 AND status = 'analyzing'
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 func (q *Queries) SetMeetingCompleted(ctx context.Context, id uuid.UUID) (Meeting, error) {
@@ -664,6 +757,13 @@ func (q *Queries) SetMeetingCompleted(ctx context.Context, id uuid.UUID) (Meetin
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -672,7 +772,7 @@ const setMeetingFailed = `-- name: SetMeetingFailed :one
 UPDATE meetings
 SET status = 'failed', error_message = $2, updated_at = now()
 WHERE id = $1 AND status IN ('pending', 'transcribing', 'analyzing')
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type SetMeetingFailedParams struct {
@@ -709,26 +809,39 @@ func (q *Queries) SetMeetingFailed(ctx context.Context, arg SetMeetingFailedPara
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const startLiveFromScheduled = `-- name: StartLiveFromScheduled :one
 UPDATE meetings
-SET status = 'live', audio_gcs_path = $3, live_started_at = now(), reminded_at = COALESCE(reminded_at, now()), updated_at = now()
+SET status = 'live', audio_gcs_path = $3, project_id = COALESCE(NULLIF($4::text, ''), project_id), live_started_at = now(), reminded_at = COALESCE(reminded_at, now()), updated_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'scheduled'
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type StartLiveFromScheduledParams struct {
 	ID           uuid.UUID
 	UserID       uuid.UUID
 	AudioGcsPath string
+	ProjectID    string
 }
 
 // 從排程開始即時會議：補音檔路徑、標記已提醒（避免結束回到 scheduled 後又被提醒）。
 func (q *Queries) StartLiveFromScheduled(ctx context.Context, arg StartLiveFromScheduledParams) (Meeting, error) {
-	row := q.db.QueryRow(ctx, startLiveFromScheduled, arg.ID, arg.UserID, arg.AudioGcsPath)
+	row := q.db.QueryRow(ctx, startLiveFromScheduled,
+		arg.ID,
+		arg.UserID,
+		arg.AudioGcsPath,
+		arg.ProjectID,
+	)
 	var i Meeting
 	err := row.Scan(
 		&i.ID,
@@ -756,19 +869,27 @@ func (q *Queries) StartLiveFromScheduled(ctx context.Context, arg StartLiveFromS
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const sumLiveSecondsSince = `-- name: SumLiveSecondsSince :one
-SELECT COALESCE(SUM(live_seconds), 0)::bigint AS total
+SELECT (COALESCE(SUM(live_seconds), 0) + COALESCE(
+    (SELECT SUM(seconds) FROM removed_live_usage WHERE removed_live_usage.user_id=$1 AND month_start >= $2), 0))::bigint AS total
 FROM meetings
-WHERE user_id = $1 AND live_started_at >= $2
+WHERE meetings.user_id = $1 AND live_started_at >= $2
 `
 
 type SumLiveSecondsSinceParams struct {
 	UserID uuid.UUID
-	Since  *time.Time
+	Since  time.Time
 }
 
 func (q *Queries) SumLiveSecondsSince(ctx context.Context, arg SumLiveSecondsSinceParams) (int64, error) {
@@ -782,7 +903,7 @@ const updateMeetingSchedule = `-- name: UpdateMeetingSchedule :one
 UPDATE meetings
 SET title = $3, scheduled_at = $4, remind_before_min = $5, reminded_at = NULL, updated_at = now()
 WHERE id = $1 AND user_id = $2 AND status = 'scheduled'
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingScheduleParams struct {
@@ -828,6 +949,13 @@ func (q *Queries) UpdateMeetingSchedule(ctx context.Context, arg UpdateMeetingSc
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -836,7 +964,7 @@ const updateMeetingSpeakerNames = `-- name: UpdateMeetingSpeakerNames :one
 UPDATE meetings
 SET speaker_names = $3, updated_at = now()
 WHERE id = $1 AND user_id = $2
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingSpeakerNamesParams struct {
@@ -874,6 +1002,13 @@ func (q *Queries) UpdateMeetingSpeakerNames(ctx context.Context, arg UpdateMeeti
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -882,7 +1017,7 @@ const updateMeetingStatus = `-- name: UpdateMeetingStatus :one
 UPDATE meetings
 SET status = $2, updated_at = now()
 WHERE id = $1 AND status = $3
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingStatusParams struct {
@@ -920,6 +1055,13 @@ func (q *Queries) UpdateMeetingStatus(ctx context.Context, arg UpdateMeetingStat
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -928,7 +1070,7 @@ const updateMeetingSummary = `-- name: UpdateMeetingSummary :one
 UPDATE meetings
 SET summary = $2, updated_at = now()
 WHERE id = $1 AND user_id = $3
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingSummaryParams struct {
@@ -966,6 +1108,13 @@ func (q *Queries) UpdateMeetingSummary(ctx context.Context, arg UpdateMeetingSum
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -974,7 +1123,7 @@ const updateMeetingSummarySections = `-- name: UpdateMeetingSummarySections :one
 UPDATE meetings
 SET summary_sections = $2, updated_at = now()
 WHERE id = $1 AND user_id = $3
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingSummarySectionsParams struct {
@@ -1012,15 +1161,22 @@ func (q *Queries) UpdateMeetingSummarySections(ctx context.Context, arg UpdateMe
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
 
 const updateMeetingTags = `-- name: UpdateMeetingTags :one
 UPDATE meetings
-SET tags = $3, updated_at = now()
+SET tags = $3, tags_edited = true, updated_at = now()
 WHERE id = $1 AND user_id = $2
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingTagsParams struct {
@@ -1058,6 +1214,13 @@ func (q *Queries) UpdateMeetingTags(ctx context.Context, arg UpdateMeetingTagsPa
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }
@@ -1066,7 +1229,7 @@ const updateMeetingTranscriptSegments = `-- name: UpdateMeetingTranscriptSegment
 UPDATE meetings
 SET transcript = $3, transcript_segments = $4, updated_at = now()
 WHERE id = $1 AND user_id = $2
-RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at
+RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
 type UpdateMeetingTranscriptSegmentsParams struct {
@@ -1110,6 +1273,13 @@ func (q *Queries) UpdateMeetingTranscriptSegments(ctx context.Context, arg Updat
 		&i.LiveNotes,
 		&i.LiveSeconds,
 		&i.LiveStartedAt,
+		&i.TemporaryLive,
+		&i.ProjectID,
+		&i.SuggestedTitle,
+		&i.TitleEdited,
+		&i.TagsEdited,
+		&i.AudioExpiresAt,
+		&i.AudioDeleting,
 	)
 	return i, err
 }

@@ -291,8 +291,8 @@ func (uc *ProcessUC) generateSummarySections(ctx context.Context, m domainmeetin
 	slog.InfoContext(ctx, "meeting.process.summary_sections_saved",
 		"meeting_id", m.ID, "scenario", m.Scenario, "sections", len(res.Sections))
 
-	// AI 自動標籤（best-effort，與手動標籤共用 tags 欄位）。此時仍在處理中、尚無手動標籤，故直接覆寫。
-	if uc.tagWriter != nil {
+	// AI 自動標籤（best-effort，與手動標籤共用 tags 欄位）。有手動標籤時保留原值。
+	if uc.tagWriter != nil && len(m.Tags) == 0 {
 		if tags := cleanAutoTags(res.Tags); len(tags) > 0 {
 			if _, terr := uc.tagWriter.UpdateTags(ctx, m.ID, m.UserID, tags); terr != nil {
 				slog.WarnContext(ctx, "meeting.process.autotag_failed", "meeting_id", m.ID, "err", terr)
@@ -300,7 +300,7 @@ func (uc *ProcessUC) generateSummarySections(ctx context.Context, m domainmeetin
 		}
 	}
 
-	// AI 自動標題（best-effort）：以內容重點取代預設名（如「會議錄音 日期」），使用者不滿意可再手動改。
+	// AI 自動標題由資料庫在同一 UPDATE 保留手動、排程與即時標題，另存建議。
 	// 匯入會議已用來源標題（YouTube/Podcast），不覆蓋。
 	if uc.renamer != nil && m.SourceURL == "" {
 		if title := cleanAutoTitle(res.Title); title != "" {

@@ -51,7 +51,7 @@ func (r *fakeRepo) CreateLive(_ context.Context, m meeting.Meeting) (meeting.Mee
 	return r.put(m), nil
 }
 
-func (r *fakeRepo) StartLiveFromScheduled(_ context.Context, id, userID uuid.UUID, audioPath string) (meeting.Meeting, error) {
+func (r *fakeRepo) StartLiveFromScheduled(_ context.Context, id, userID uuid.UUID, audioPath, projectID string) (meeting.Meeting, error) {
 	m, ok := r.meetings[id]
 	if !ok || m.UserID != userID || m.Status != meeting.StatusScheduled {
 		return meeting.Meeting{}, meeting.ErrStatusConflict
@@ -363,4 +363,21 @@ func TestFinish(t *testing.T) {
 	plain := e.repo.put(meeting.Meeting{UserID: e.user, Status: meeting.StatusScheduled, AudioGCSPath: "a.webm"})
 	_, err = e.uc.Finish(context.Background(), e.user, plain.ID, meeting.LiveNotes{})
 	wantCode(t, err, errcode.LiveNotActive)
+}
+
+func TestTemporaryMeetingNeverSignsUpload(t *testing.T) {
+	e := newEnv(t)
+	input := StartInput{Temporary: true, Title: "暫存", ContentType: "audio/webm"}
+	m, err := e.uc.Start(context.Background(), e.user, input)
+	if err != nil || !m.Temporary || m.AudioGCSPath != "" {
+		t.Fatalf("temporary: %v", err)
+	}
+	_, err = e.uc.Finish(context.Background(), e.user, m.ID, meeting.LiveNotes{})
+	wantCode(t, err, errcode.Conflict)
+	if e.signer.path != "" {
+		t.Fatal("temporary upload URL issued")
+	}
+	input.ScheduledMeetingID = &m.ID
+	_, err = e.uc.Start(context.Background(), e.user, input)
+	wantCode(t, err, errcode.Param)
 }

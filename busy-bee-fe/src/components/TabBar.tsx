@@ -1,9 +1,12 @@
-import { NavLink } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
+
+import { guardNavigation } from '../hooks/recordingGuard'
 
 import { tabs } from './navTabs'
 
 /** 底部分頁導覽（行動優先，含 iOS safe-area）。 */
 export function TabBar() {
+  const { pathname } = useLocation()
   return (
     <nav className="shrink-0 border-t border-border bg-bg pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto flex max-w-xl">
@@ -12,6 +15,10 @@ export function TabBar() {
             key={to}
             to={to}
             end={end}
+            // 錄音中切到別的分頁會卸載錄音頁 → 攔截並提醒（點目前分頁不攔）
+            onClick={(e) => {
+              if (to !== pathname) guardNavigation(e)
+            }}
             className={({ isActive }) =>
               `flex flex-1 flex-col items-center gap-0.5 pt-2 pb-2.5 text-xs outline-none focus-visible:text-fg font-medium transition ${
                 isActive ? 'text-accent-fg' : 'text-muted hover:text-fg'

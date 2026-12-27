@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	appsearch "github.com/as130232/busy-bee/busy-bee-be/application/search"
 	domainuser "github.com/as130232/busy-bee/busy-bee-be/domain/user"
 	"github.com/as130232/busy-bee/busy-bee-be/interface/http/response"
 	"github.com/as130232/busy-bee/busy-bee-be/pkg/apperr"
@@ -12,7 +13,7 @@ import (
 )
 
 // Ask POST /api/v1/meetings/qa — 跨會議 RAG 問答（單次、無狀態）。
-// 依問題語意檢索本人全部會議片段，用 LLM 生成帶 [n] 引用的答案。
+// 依問題語意檢索本人指定範圍的會議片段，用 LLM 生成帶 [n] 引用的答案。
 func (h *Handler) Ask(c *gin.Context) {
 	userID, ok := domainuser.IDFrom(c.Request.Context())
 	if !ok {
@@ -35,7 +36,12 @@ func (h *Handler) Ask(c *gin.Context) {
 		question = string(r[:maxQuestionLen])
 	}
 
-	res, err := h.uc.Execute(c.Request.Context(), userID, question)
+	ids, err := req.scope()
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	res, err := h.uc.Execute(c.Request.Context(), userID, appsearch.QAInput{Question: question, MeetingIDs: ids, History: req.History})
 	if err != nil {
 		response.Fail(c, err)
 		return

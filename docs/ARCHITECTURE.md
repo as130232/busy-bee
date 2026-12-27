@@ -1,6 +1,6 @@
 # Busy Bee 架構說明
 
-> 最後更新：2026-10-21
+> 最後更新：2026-12-27
 >
 > **注意**：全部 Phase（1-12）均已實作並上線（production：https://busy-bee-502710.web.app）。「已取消 / 暫緩設計」與「post-MVP」項目見〈已取消 / 暫緩設計〉。
 
@@ -401,6 +401,20 @@ Transaction boundary 一律在 application 層（`WithTx` pattern），repositor
 
 ---
 
+#### ADR-019：本人專案、詞彙與會議記憶
+
+- 2026-12-27 採納。migration 000020 以 user_libraries 儲存每人一份資料，每次 PUT 比對 version，舊版回 409。最多 30 個專案，每份詞彙表最多 80 筆。移除專案僅解除會議關聯，已匯入該場的歷史摘要是可獨立移除的會前資料。
+- meetingcontext.LibraryUC 合併專案、個人及單場背景給辨識、摘要與校正，原本單場 CRUD 保持獨立。專案辨識不限於標籤。即時會議自動帶入最近五場資料，上限一萬字。專案決議檢視只讀本人最近 30 場已完成的摘要與待辦。AI 比對僅在要求時執行。
+- 跨會議 QA 的向量查詢與目錄都先按 user_id 和選定的 meetingIds 過濾，再限制筆數。篩選器以最近 100 筆為候選。跨場問答附最近四輪，不能沿用舊引用編號。片段無法唯一定位時，引用只開啟會議。
+- 自動標題與標籤採資料庫條件更新，手動改名或清空標籤亦保留。排程與即時會議另存 suggested_title，使用者自行採用。
+
+#### ADR-020：會中輔助、回顧和錄音保存
+
+- 2026-12-27 採納。文字輔助使用 /meetings/{id}/assist，限制本人 live、completed 狀態。翻譯只送已定稿的句子及詞彙，和建議分別以每人兩秒一次限速。語音重聽校正的 Guidance 仍只進校正提示。迷你窗以 Portal 共用 session。使用者標記與問答共用最近 50 筆，字幕與回覆建議不寫回正式稿。
+- 一般錄音使用 IndexedDB 分段備份，以帳號及草稿 ID 隔離，Web Locks 避免跨分頁重複操作。上傳成功或明確捨棄才移除。逐字稿收藏、學習卡及講者候選依帳號保存在本機，登出清除。API 只輸出 lowConfidence 旗標，不回傳內部辨識標記。
+- 音檔期限在 completed 時依當前偏好固定。服務啟動及每分鐘補掃到期項。刪除與校正以會議列鎖互斥，確認狀態與擁有者後將刪除意圖寫入資料庫，提交後清 GCS，成功才清路徑，失敗下輪重試。縮至零時到期清除會延後。僅即時模式停用錄音、備份與上傳，正常結束時刪整場，後端拒絕簽發錄音上傳網址。逾 24 小時沒有更新且仍為 live 的暫存會議由相同排程補清。已刪的使用秒數僅保留本人台北月份合計，和存續會議用量加總。
+- migration 000021 支援每筆待辦提醒提前量。已完成項目不推播，以條件更新取得發送權，所有訂閱暫時失敗時允許後續重試。若程序在取得發送權後、送達前終止，該次提醒可能漏送。
+
 ## 10. 已取消 / 暫緩設計
 
 | 項目 | 狀態 | 理由 | 對應 PLAN.md |
@@ -408,7 +422,7 @@ Transaction boundary 一律在 application 層（`WithTx` pattern），repositor
 | Production 部署（Cloud Run / Hosting / CI-CD） | ⏸ 暫緩 | Supabase 免費額度滿，production DB 待定（Neon 或 Supabase 空位）；本機開發不受影響 | Phase 4.2-4.4 ⏸ |
 | OTel tracing / circuit breaker / singleflight / L1L2 快取 | ⏸ 暫緩 | sport-hub 的進階模式，本專案流量不需要，避免過度設計 | — |
 | 即時逐字稿 streaming | ✅ 完成 | Phase 30 F-LIVE：瀏覽器直連 Deepgram 串流（ADR-018）；即時逐字稿不保存，正式版仍走會後管線 | Phase 30 |
-| pgvector 語意搜尋 | ⏸ 暫緩 | post-MVP 升級路徑，見 ADR-006 | — |
+| pgvector 語意搜尋 | ✅ 完成 | 逐字稿向量檢索、跨會議問答與範圍過濾 | Phase 15、19、42 |
 | 說話者分離（diarization，A/B/C 標記） | ✅ 完成 | Phase 16 以 Deepgram nova-2 聲學分離實作（ADR-011）；含講者改名、音檔播放。性別辨識不做（不可靠且無必要，代號＋改名已滿足） | Phase 16 |
 
 ---

@@ -12,20 +12,21 @@ import (
 )
 
 type ActionItem struct {
-	ID          uuid.UUID
-	MeetingID   uuid.UUID
-	UserID      uuid.UUID
-	Description string
-	Assignee    string
-	DueText     string
-	Done        bool
-	SortOrder   int32
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	DueAt       *time.Time
-	RemindedAt  *time.Time
-	Source      string
-	Edited      bool
+	ID              uuid.UUID
+	MeetingID       uuid.UUID
+	UserID          uuid.UUID
+	Description     string
+	Assignee        string
+	DueText         string
+	Done            bool
+	SortOrder       int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DueAt           *time.Time
+	RemindedAt      *time.Time
+	Source          string
+	Edited          bool
+	RemindBeforeMin int32
 }
 
 type Artifact struct {
@@ -62,6 +63,13 @@ type Meeting struct {
 	LiveNotes          []byte
 	LiveSeconds        int32
 	LiveStartedAt      *time.Time
+	TemporaryLive      bool
+	ProjectID          string
+	SuggestedTitle     string
+	TitleEdited        bool
+	TagsEdited         bool
+	AudioExpiresAt     *time.Time
+	AudioDeleting      bool
 }
 
 type MeetingContext struct {
@@ -83,6 +91,12 @@ type PushSubscription struct {
 	P256dhKey string
 	AuthKey   string
 	CreatedAt time.Time
+}
+
+type RemovedLiveUsage struct {
+	UserID     uuid.UUID
+	MonthStart time.Time
+	Seconds    int64
 }
 
 type TranscriptChunk struct {
@@ -122,4 +136,10 @@ type User struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	LiveMicTranscription bool
+}
+
+type UserLibrary struct {
+	UserID  uuid.UUID
+	Version int32
+	Content []byte
 }

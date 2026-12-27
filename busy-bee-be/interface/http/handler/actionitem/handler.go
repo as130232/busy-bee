@@ -1,6 +1,8 @@
 package actionitem
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
@@ -19,6 +21,7 @@ type HandlerUCs struct {
 	Toggle        *appactionitem.ToggleUC
 	Add           *appactionitem.AddUC
 	Edit          *appactionitem.EditUC
+	Reminder      *appactionitem.ReminderUC
 	Delete        *appactionitem.DeleteUC
 }
 
@@ -117,7 +120,7 @@ func (h *Handler) Delete(c *gin.Context) {
 	response.OK(c, gin.H{})
 }
 
-// Update PATCH /api/v1/action-items/:id — 部分更新：帶 description 改內容，帶 done 改完成狀態。
+// Update PATCH /api/v1/action-items/:id — 擇一更新內容、完成狀態或到期提醒。
 func (h *Handler) Update(c *gin.Context) {
 	userID, ok := domainuser.IDFrom(c.Request.Context())
 	if !ok {
@@ -131,8 +134,10 @@ func (h *Handler) Update(c *gin.Context) {
 	}
 
 	var req struct {
-		Done        *bool   `json:"done"`
-		Description *string `json:"description"`
+		Done            *bool      `json:"done"`
+		Description     *string    `json:"description"`
+		DueAt           *time.Time `json:"dueAt"`
+		RemindBeforeMin *int       `json:"remindBeforeMin"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, apperr.Wrap(err, errcode.Param, "body"))
@@ -141,9 +146,17 @@ func (h *Handler) Update(c *gin.Context) {
 
 	var item domainactionitem.ActionItem
 	switch {
-	case req.Description != nil:
+	case req.DueAt != nil || req.RemindBeforeMin != nil:
+		if req.DueAt == nil || req.RemindBeforeMin == nil || req.Done != nil || req.Description != nil {
+			response.Fail(c, apperr.New(errcode.Param, "dueAt/remindBeforeMin"))
+			return
+		}
+		item, err = h.uc.Reminder.Execute(c.Request.Context(), userID, itemID, domainactionitem.ReminderSettings{
+			DueAt: *req.DueAt, BeforeMin: *req.RemindBeforeMin,
+		})
+	case req.Description != nil && req.Done == nil:
 		item, err = h.uc.Edit.Execute(c.Request.Context(), userID, itemID, *req.Description)
-	case req.Done != nil:
+	case req.Done != nil && req.Description == nil:
 		item, err = h.uc.Toggle.Execute(c.Request.Context(), userID, itemID, *req.Done)
 	default:
 		response.Fail(c, apperr.New(errcode.Param))

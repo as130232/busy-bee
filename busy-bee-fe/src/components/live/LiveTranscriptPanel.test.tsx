@@ -45,3 +45,34 @@ describe('LiveTranscriptPanel', () => {
     expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
   })
 })
+
+it('麥克風單路標示現場，原文與雙語字幕依定稿識別碼配對', () => {
+  render(<LiveTranscriptPanel lines={lines} interim={{ remote: '', local: '暫存' }} translations={{ 2: 'Understood' }} micOnly />)
+  expect(screen.getAllByText('現場')).toHaveLength(3)
+  expect(screen.queryByText('我')).toBeNull()
+  expect(screen.getByText('了解')).toHaveTextContent('Understood')
+  expect(screen.getAllByLabelText('AI 翻譯')).toHaveLength(1)
+})
+
+it('字幕模式分別顯示原文、雙語及僅翻譯，僅翻譯時不混入未定稿或待譯原文', () => {
+  const props = { lines, interim: { remote: '暫存', local: '' }, translations: { 1: 'Launch on Wednesday' } }
+  const { rerender } = render(<LiveTranscriptPanel {...props} display="original" />)
+  expect(screen.getByText('週三上線')).toBeInTheDocument()
+  expect(screen.queryByText('Launch on Wednesday')).toBeNull()
+  rerender(<LiveTranscriptPanel {...props} display="bilingual" />)
+  expect(screen.getByText('週三上線')).toHaveTextContent('Launch on Wednesday')
+  rerender(<LiveTranscriptPanel {...props} display="translated" />)
+  expect(screen.getByText('Launch on Wednesday')).toBeInTheDocument()
+  expect(screen.queryByText('暫存')).toBeNull()
+  expect(screen.queryByText('週三上線')).toBeNull()
+  expect(screen.queryByText('了解')).toBeNull()
+  expect(screen.getByText(/斷線 5 秒/)).toBeInTheDocument()
+})
+
+it('迷你窗僅翻譯時，即使有多筆待譯新字幕仍保留最新譯文', () => {
+  const many = Array.from({ length: 12 }, (_, id) => ({ id, who: 'local' as const, at, text: '原文' }))
+  render(<LiveTranscriptPanel compact lines={many} translations={{ 1: 'Translation' }}
+    interim={{ remote: '', local: '' }} display="translated" />)
+  expect(screen.getByText('Translation')).toBeInTheDocument()
+  expect(screen.queryByText('原文')).toBeNull()
+})

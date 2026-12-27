@@ -1,5 +1,5 @@
 import { Navigate } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 
 import { Loader } from './Loader'
 import { useAuth } from '../hooks/useAuth'
@@ -14,5 +14,6 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       </main>
     )
   if (!user) return <Navigate to="/login" replace />
-  return children
+  // 直接切換登入帳號時卸載前一人的頁面與暫存草稿。
+  return <Fragment key={user.id}>{children}</Fragment>
 }

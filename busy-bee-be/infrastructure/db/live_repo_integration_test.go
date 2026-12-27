@@ -61,10 +61,10 @@ func TestLiveRepo_StartFromScheduled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.StartLiveFromScheduled(ctx, s.ID, other.ID, "p"); !errors.Is(err, domainmeeting.ErrStatusConflict) {
+	if _, err := repo.StartLiveFromScheduled(ctx, s.ID, other.ID, "p", ""); !errors.Is(err, domainmeeting.ErrStatusConflict) {
 		t.Fatalf("other user want conflict, got %v", err)
 	}
-	m, err := repo.StartLiveFromScheduled(ctx, s.ID, u.ID, "audio/y.webm")
+	m, err := repo.StartLiveFromScheduled(ctx, s.ID, u.ID, "audio/y.webm", "")
 	if err != nil || m.Status != domainmeeting.StatusLive || m.AudioGCSPath != "audio/y.webm" || m.LiveStartedAt == nil {
 		t.Fatalf("StartLiveFromScheduled = %+v err %v", m, err)
 	}

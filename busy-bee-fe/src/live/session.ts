@@ -5,6 +5,7 @@ import type {
   addMeetingContextText,
   askLive,
   completeUpload,
+  deleteMeeting,
   finishLive,
   getLiveToken,
   Language,
@@ -19,7 +20,9 @@ import type {
   startLiveMeeting,
   updateLiveNotes,
 } from '../services/api/client'
-import type { AudioSource, MixedRecorder, PcmCapture } from './audio'
+import { formatClock } from '../utils/format'
+import { LiveAssistant, type Assist, type AssistantState, type Suggestion, type Translation } from './assistant'
+import type { AudioMode, AudioSource, MixedRecorder, PcmCapture } from './audio'
 import { NotesScheduler } from './notesScheduler'
 import type { StoredSession, SessionMeta } from './recordingStore'
 import type { TranscriberOptions, TranscriberState } from './transcriber'
@@ -51,8 +54,12 @@ export interface TranscriptLine {
 export type SessionPhase = 'idle' | 'starting' | 'live' | 'finishing' | 'uploading' | 'done' | 'error'
 export type ChannelState = TranscriberState | 'off'
 
-export interface SessionState {
+export interface SessionState extends AssistantState {
   phase: SessionPhase
+  mode: AudioMode
+  desktop: boolean
+  temporary: boolean
+  language: Language
   meetingId: string | null
   startedAt: number | null
   lines: TranscriptLine[]
@@ -93,6 +100,10 @@ export interface StartInput {
   scenario: Scenario
   language: Language
   micTranscription: boolean
+  mode?: AudioMode
+  systemAudio?: boolean
+  temporary?: boolean
+  projectId?: string
   scheduledMeetingId?: string
   contexts: ContextInput[]
 }
@@ -114,6 +125,7 @@ interface StoreLike {
 }
 
 export interface SessionDeps {
+  ownerId: string
   getIdToken: () => Promise<string>
   api: {
     startLiveMeeting: typeof startLiveMeeting
@@ -121,14 +133,16 @@ export interface SessionDeps {
     sendLiveHeartbeat: typeof sendLiveHeartbeat
     updateLiveNotes: typeof updateLiveNotes
     askLive: typeof askLive
+    deleteMeeting: typeof deleteMeeting
     finishLive: typeof finishLive
     completeUpload: typeof completeUpload
     addMeetingContextText: typeof addMeetingContextText
     addMeetingContextFile: typeof addMeetingContextFile
   }
-  createSource: () => AudioSource & { micDenied?: boolean }
-  startPcm: (stream: MediaStream, sampleRate: number, onFrame: (pcm: ArrayBuffer) => void) => Promise<PcmCapture>
-  startRecorder: (streams: MediaStream[], onChunk: (blob: Blob) => void) => MixedRecorder
+  assist: Assist
+  createSource: (mode: AudioMode, includeMic: boolean, systemAudio: boolean) => AudioSource & { micDenied?: boolean }
+  startPcm: (stream: MediaStream, sampleRate: number, onFrame: (pcm: ArrayBuffer) => void, signal: AbortSignal) => Promise<PcmCapture>
+  startRecorder: (streams: MediaStream[], onChunk: ((blob: Blob) => void) | null) => MixedRecorder
   createTranscriber: (opts: TranscriberOptions) => TranscriberLike
   store: StoreLike
   upload: (url: string, headers: Record<string, string>, blob: Blob, onProgress: (p: number) => void) => Promise<void>
@@ -140,10 +154,10 @@ function hhmm(ts: number): string {
 }
 
 /** 送給 AI 的逐字稿格式：每行「[HH:MM] 對方/我: 內容」（略過斷線提示列）。 */
-export function formatTranscript(lines: TranscriptLine[]): string {
+export function formatTranscript(lines: TranscriptLine[], mode: AudioMode = 'tab'): string {
   return lines
     .filter((l) => !l.gap)
-    .map((l) => `[${hhmm(l.at)}] ${l.who === 'remote' ? '對方' : '我'}: ${l.text}`)
+    .map((l) => `[${hhmm(l.at)}] ${mode === 'mic' ? '現場' : l.who === 'remote' ? '對方' : '我'}: ${l.text}`)
     .join('\n')
 }
 
@@ -153,6 +167,14 @@ function message(e: unknown, fallback: string): string {
 
 const initialState: SessionState = {
   phase: 'idle',
+  mode: 'tab',
+  desktop: false,
+  temporary: false,
+  language: 'zh-TW',
+  translation: null,
+  translations: {},
+  translationError: null,
+  suggestion: null,
   meetingId: null,
   startedAt: null,
   lines: [],
@@ -189,7 +211,10 @@ export class LiveSession {
   private transcribers: Partial<Record<Who, TranscriberLike>> = {}
   private captures: PcmCapture[] = []
   private channelCaptures: Partial<Record<Who, PcmCapture>> = {}
+  private pendingCaptures: Partial<Record<Who, AbortController>> = {}
   private recorder: MixedRecorder | null = null
+  private assistant: LiveAssistant | null = null
+  private transcribeMic = false
   private memChunks: Blob[] = []
   private mimeType = 'audio/webm'
   private scheduler: NotesScheduler | null = null
@@ -224,35 +249,63 @@ export class LiveSession {
 
   async start(input: StartInput): Promise<void> {
     if (this.state.phase !== 'idle') return
-    this.set({ phase: 'starting', error: null })
-    const source = this.deps.createSource()
+    if (input.temporary && input.scheduledMeetingId) {
+      this.set({ error: '排程會議需保留原始紀錄，無法使用僅即時輔助模式。' })
+      return
+    }
+    const mode = input.mode ?? 'tab'
+    const temporary = input.temporary ?? false
+    this.transcribeMic = mode === 'mic' || input.micTranscription
+    this.memChunks = []
+    this.set({ ...initialState, phase: 'starting', mode, temporary, language: input.language })
+    const includeMic = !temporary || this.transcribeMic
+    const source = this.deps.createSource(mode, includeMic, mode === 'tab' && input.systemAudio === true)
+    this.source = source
     try {
       await source.start() // 先取得音訊，成功才建立紀錄
+      if (this.source !== source) {
+        source.stop()
+        return
+      }
     } catch (e) {
       source.stop()
+      this.source = null
       this.set({ phase: 'idle', error: message(e, '無法取得會議音訊') })
       return
     }
-    this.source = source
-    source.onEnded(() => this.set({ sourceEnded: true }))
+    source.onEnded(() => {
+      this.set({ sourceEnded: true })
+      this.stopChannel('remote')
+    })
     source.onLocalEnded?.(() => this.onMicEnded())
 
-    const streams = [source.remote, source.local].filter((s): s is MediaStream => s !== null)
+    const streams = [mode === 'tab' ? source.remote : null, includeMic ? source.local : null]
+      .filter((s): s is MediaStream => s !== null)
     let meetingId: string
+    const startedAt = Date.now()
     try {
-      this.recorder = this.deps.startRecorder(streams, (b) => this.onChunk(b))
+      if (!streams.length) throw new Error('找不到音訊來源')
+      this.recorder = this.deps.startRecorder(streams, temporary ? null : (b) => this.onChunk(b))
       this.mimeType = this.recorder.mimeType
       const idToken = await this.deps.getIdToken()
+      if (this.source !== source) return
       const { meeting } = await this.deps.api.startLiveMeeting(idToken, {
         title: input.title,
         scenario: input.scenario,
         language: input.language,
         contentType: this.mimeType.split(';')[0],
         scheduledMeetingId: input.scheduledMeetingId,
+        ...(input.projectId && { projectId: input.projectId }),
+        ...(temporary && { temporary: true }),
       })
+      if (this.source !== source) {
+        if (temporary) await this.deps.api.deleteMeeting(idToken, meeting.id)
+        return
+      }
       meetingId = meeting.id
+      this.set({ language: meeting.language ?? input.language })
     } catch (e) {
-      void this.recorder?.stop()
+      await this.recorder?.stop()
       this.recorder = null
       source.stop()
       this.source = null
@@ -260,15 +313,15 @@ export class LiveSession {
       return
     }
 
-    const startedAt = Date.now()
-    this.set({ phase: 'live', meetingId, startedAt, micDenied: source.micDenied ?? false })
-    this.deps.store
-      .begin({ meetingId, title: input.title, startedAt, mimeType: this.mimeType })
-      .then(() => Promise.all(this.memChunks.map((b) => this.deps.store.appendChunk(meetingId, b))))
-      .catch(() => this.set({ backupFailed: true }))
-
-    if (source.remote) await this.startChannel('remote', source.remote)
-    if (input.micTranscription && source.local) await this.startChannel('local', source.local)
+    this.assistant = new LiveAssistant(meetingId, this.deps.assist, (patch) => this.set(patch))
+    this.set({ phase: 'live', meetingId, startedAt, micDenied: source.micDenied ?? false, desktop: !!source.desktop })
+    if (!temporary) {
+      const pending = this.memChunks.slice()
+      this.deps.store
+        .begin({ ownerId: this.deps.ownerId, meetingId, title: input.title, startedAt, mimeType: this.mimeType })
+        .then(() => Promise.all(pending.map((b) => this.deps.store.appendChunk(meetingId, b))))
+        .catch(() => this.set({ backupFailed: true }))
+    }
 
     this.scheduler = new NotesScheduler({
       intervalMs: NOTES_INTERVAL_MS,
@@ -282,10 +335,19 @@ export class LiveSession {
     this.lastSoundAt = Date.now()
     this.silenceTimer = setInterval(() => this.checkSilence(), SILENCE_CHECK_MS)
 
+    if (mode === 'tab' && source.remote && !this.state.sourceEnded) await this.startChannel('remote', source.remote)
+    if (!this.isLive()) return
+    if (this.transcribeMic && source.local && !this.state.micEnded) await this.startChannel('local', source.local)
+    if (!this.isLive()) return
     if (input.contexts.length > 0) void this.uploadContexts(input.contexts)
   }
 
+  private isLive(): boolean {
+    return this.source !== null && this.state.phase === 'live'
+  }
+
   private async startChannel(who: Who, stream: MediaStream): Promise<void> {
+    if (this.state.liveDisabled || this.transcribers[who]) return
     const key = who === 'remote' ? 'remoteState' : 'localState'
     const t = this.deps.createTranscriber({
       sampleRate: SAMPLE_RATE,
@@ -296,30 +358,54 @@ export class LiveSession {
       },
       onFinal: (text) => this.appendLine({ who, text }),
       onInterim: (text) => this.set({ interim: { ...this.state.interim, [who]: text } }),
-      onGap: (sec) => this.appendLine({ who, text: `（斷線 ${sec} 秒，正式版會補上）`, gap: true }),
+      onGap: (sec) => this.appendLine({ who, text: `（斷線 ${sec} 秒${this.state.temporary ? '' : '，正式版會補上'}）`, gap: true }),
       onState: (s) => {
         this.set({ [key]: s } as Partial<SessionState>)
-        if (who === 'remote') this.trackOpen(s)
+        this.trackOpen(this.state.remoteState === 'open' || this.state.localState === 'open')
         if (s === 'quota') this.disableLive()
       },
     })
     this.transcribers[who] = t
+    const controller = new AbortController()
+    this.pendingCaptures[who] = controller
     try {
       const capture = await this.deps.startPcm(stream, SAMPLE_RATE, (f) => {
         this.pcmFrames++
         t.push(f)
-      })
+      }, controller.signal)
+      if (!this.isLive() || this.state.liveDisabled || this.transcribers[who] !== t) {
+        capture.stop()
+        return
+      }
       this.captures.push(capture)
       this.channelCaptures[who] = capture
     } catch {
-      this.set({ [key]: 'failed' } as Partial<SessionState>)
+      if (!controller.signal.aborted) {
+        this.stopChannel(who)
+        this.set({ [key]: 'failed' } as Partial<SessionState>)
+      }
       return
+    } finally {
+      if (this.pendingCaptures[who] === controller) delete this.pendingCaptures[who]
     }
     await t.start()
   }
 
-  private trackOpen(s: TranscriberState): void {
-    if (s === 'open') {
+  private stopChannel(who: Who): void {
+    this.pendingCaptures[who]?.abort()
+    delete this.pendingCaptures[who]
+    this.transcribers[who]?.stop()
+    delete this.transcribers[who]
+    const capture = this.channelCaptures[who]
+    capture?.stop()
+    this.captures = this.captures.filter((c) => c !== capture)
+    delete this.channelCaptures[who]
+    this.set({ interim: { ...this.state.interim, [who]: '' } })
+  }
+
+  /** 任一路辨識連線中即計時，雙路同時開啟也只計一次。 */
+  private trackOpen(open: boolean): void {
+    if (open) {
       this.openSince ??= Date.now()
     } else if (this.openSince !== null) {
       this.openAccumMs += Date.now() - this.openSince
@@ -328,7 +414,42 @@ export class LiveSession {
   }
 
   private appendLine(line: Omit<TranscriptLine, 'id' | 'at'>): void {
+    if (!this.isLive()) return
     this.set({ lines: [...this.state.lines, { ...line, id: ++this.lineSeq, at: Date.now() }] })
+    if (!line.gap) this.assistant?.enqueue(this.lineSeq, line.text)
+  }
+
+  setTranslation(target: Translation | null): void {
+    this.assistant?.setTranslation(target)
+  }
+
+  suggest(mode: Suggestion): void {
+    if (!this.isLive() || this.state.suggestion?.busy) return
+    const text = formatTranscript(this.state.lines, this.state.mode)
+    if (!text) {
+      this.set({ suggestion: { mode, busy: false, error: '等第一句字幕確認後再試。' } })
+      return
+    }
+    this.assistant?.suggest(mode, text)
+  }
+
+  /** 只儲存使用者明確標記的原句與錄音時間，絕不寫入 AI 建議或翻譯。 */
+  mark(): void {
+    if (!this.isLive() || this.state.startedAt === null) return
+    const line = this.state.lines.findLast((l) => !l.gap)
+    const at = Date.now()
+    const time = formatClock((at - this.state.startedAt) / 1000)
+    this.addQA({
+      question: `使用者標記 · ${time}`,
+      answer: line ? `最近一句「${line.text}」` : '此時尚無已確認的字幕。',
+      sources: [],
+      askedAt: new Date(at).toISOString(),
+    })
+  }
+
+  level(who: Who): number {
+    const stream = this.source?.[who]
+    return stream && this.recorder ? this.recorder.streamPeak(stream) : 0
   }
 
   private onChunk(blob: Blob): void {
@@ -339,7 +460,7 @@ export class LiveSession {
   }
 
   private pendingText(): string {
-    return formatTranscript(this.state.lines.slice(this.notesCursor))
+    return formatTranscript(this.state.lines.slice(this.notesCursor), this.state.mode)
   }
 
   private async runNotes(): Promise<void> {
@@ -354,9 +475,10 @@ export class LiveSession {
         this.state.notes,
         text,
       )
+      if (!this.isLive()) return
       this.notesCursor = upto
       this.set({ notes, notesError: null, notesUpdatedAt: Date.now() })
-      this.deps.store.saveNotes(this.state.meetingId!, this.liveNotes()).catch(() => {})
+      this.saveNotes()
     } catch (e) {
       this.set({ notesError: message(e, '更新失敗，稍後重試') })
       throw e
@@ -372,23 +494,30 @@ export class LiveSession {
 
   async ask(question: string): Promise<void> {
     const q = question.trim()
-    if (!q || this.state.asking || !this.state.meetingId) return
+    if (!q || this.state.asking || !this.state.meetingId || !this.isLive()) return
     this.set({ asking: true, askError: null })
     try {
       const res = await this.deps.api.askLive(await this.deps.getIdToken(), this.state.meetingId, {
         question: q,
-        transcript: formatTranscript(this.state.lines),
-        history: this.state.qa,
+        transcript: formatTranscript(this.state.lines, this.state.mode),
+        history: this.state.qa.filter((item) => !isMark(item)),
       })
-      this.set({
-        qa: [...this.state.qa, { question: q, answer: res.answer, sources: res.sources, askedAt: new Date().toISOString() }],
-      })
-      this.deps.store.saveNotes(this.state.meetingId, this.liveNotes()).catch(() => {})
+      if (this.isLive()) this.addQA({ question: q, answer: res.answer, sources: res.sources, askedAt: new Date().toISOString() })
     } catch (e) {
       this.set({ askError: message(e, '提問失敗，請重試') })
     } finally {
       this.set({ asking: false })
     }
+  }
+
+  private addQA(item: LiveQA): void {
+    this.set({ qa: [...this.state.qa, item] })
+    this.saveNotes()
+  }
+
+  private saveNotes(): void {
+    if (this.state.temporary || !this.state.meetingId || !this.isLive()) return
+    this.deps.store.saveNotes(this.state.meetingId, this.liveNotes()).catch(() => this.set({ backupFailed: true }))
   }
 
   /** 會議中新增會前資料；完成後重開辨識套用新術語。 */
@@ -402,6 +531,7 @@ export class LiveSession {
     this.set({ contextBusy: true, contextError: null })
     let added = false
     for (const input of inputs) {
+      if (!this.isLive()) break
       try {
         const idToken = await this.deps.getIdToken()
         const { context } =
@@ -416,7 +546,7 @@ export class LiveSession {
       }
     }
     this.set({ contextBusy: false })
-    if (added && this.state.phase === 'live') {
+    if (added && this.isLive()) {
       await Promise.all(Object.values(this.transcribers).map((t) => t?.reconnect()))
     }
   }
@@ -425,6 +555,7 @@ export class LiveSession {
   private onMicEnded(): void {
     if (this.state.phase !== 'live' && this.state.phase !== 'starting') return
     this.set({ micEnded: true, micError: null })
+    this.stopChannel('local')
     if (!this.micDiagnosticsSent && this.state.meetingId) {
       this.micDiagnosticsSent = true
       void this.heartbeat(this.audioDiagnostics(this.recorder?.peak() ?? 0, 'mic_ended'))
@@ -438,14 +569,13 @@ export class LiveSession {
     this.set({ micReconnecting: true, micError: null })
     try {
       const stream = await source.reconnectMic()
+      if (!this.isLive()) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
       this.recorder?.addStream(stream)
-      const old = this.transcribers.local
-      if (old && !this.state.liveDisabled) {
-        old.stop()
-        const cap = this.channelCaptures.local
-        cap?.stop()
-        this.captures = this.captures.filter((c) => c !== cap)
-        delete this.channelCaptures.local
+      if (this.transcribeMic && !this.state.liveDisabled) {
+        this.stopChannel('local')
         await this.startChannel('local', stream)
       }
       this.set({ micEnded: false, micDenied: false })
@@ -522,9 +652,8 @@ export class LiveSession {
 
   private stopLive(): void {
     this.scheduler?.stop()
-    for (const t of Object.values(this.transcribers)) t?.stop()
-    this.captures.forEach((c) => c.stop())
-    this.captures = []
+    this.stopChannel('remote')
+    this.stopChannel('local')
   }
 
   private liveNotes(): LiveNotes {
@@ -535,23 +664,34 @@ export class LiveSession {
   async finish(): Promise<void> {
     if (this.state.phase !== 'live') return
     this.set({ phase: 'finishing' })
-    await this.heartbeat()
+    this.assistant?.stop()
     clearInterval(this.heartbeatTimer)
     clearInterval(this.silenceTimer)
     this.stopLive()
-    await this.recorder?.stop()
+    const stopped = this.recorder?.stop()
     this.recorder = null
     this.source?.stop()
-    await this.upload()
+    await Promise.all([stopped, this.heartbeat()])
+    await this.finalize()
   }
 
   async retryUpload(): Promise<void> {
     if (this.state.phase !== 'error') return
-    await this.upload()
+    await this.finalize()
   }
 
-  private async upload(): Promise<void> {
+  private async finalize(): Promise<void> {
     const id = this.state.meetingId!
+    if (this.state.temporary) {
+      this.set({ phase: 'finishing', error: null })
+      try {
+        await this.deps.api.deleteMeeting(await this.deps.getIdToken(), id)
+        this.set({ ...initialState, phase: 'done', temporary: true })
+      } catch {
+        this.set({ phase: 'error', error: '無法刪除暫存的會議與會前資料。請重試，或回紀錄列表手動刪除。' })
+      }
+      return
+    }
     this.set({ phase: 'uploading', uploadPercent: 0, error: null })
     try {
       const idToken = await this.deps.getIdToken()
@@ -568,11 +708,17 @@ export class LiveSession {
 
   /** 頁面卸載：停止一切但保留本機備份（可之後救回上傳）。 */
   dispose(): void {
+    this.assistant?.stop()
     clearInterval(this.heartbeatTimer)
     clearInterval(this.silenceTimer)
     this.stopLive()
     void this.recorder?.stop()
     this.source?.stop()
+    this.source = null
     this.listeners.clear()
   }
+}
+
+export function isMark(item: LiveQA): boolean {
+  return /^使用者標記 · \d+:\d\d$/.test(item.question) && item.sources.length === 0
 }

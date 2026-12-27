@@ -1,39 +1,56 @@
-import { useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { LoaderCircle, Send } from 'lucide-react'
 
-import type { LiveQA } from '../../services/api/client'
+import { isMark, type LiveSession, type SessionState } from '../../live/session'
+import { SuggestionButtons, SuggestionResult } from './LiveControls'
 
-/** 會議中提問：只依本場逐字稿與會前資料回答，並標示依據。 */
-export function LiveAskPanel({
-  qa,
-  asking,
-  error,
-  disabled,
-  onAsk,
-}: {
-  qa: LiveQA[]
-  asking: boolean
-  error: string | null
-  disabled: boolean
-  onAsk: (q: string) => void
-}) {
+const questions = [
+  ['剛才重點', '剛才幾分鐘的重點是什麼？'],
+  ['已定案', '這場會議已經決定哪些事項？'],
+  ['待辦分工', '誰負責哪些待辦事項？期限是什麼時候？'],
+]
+
+/** 有來源的問答、使用者標記與僅供參考的 AI 建議分開呈現。 */
+export function LiveAskPanel({ state, session }: { state: SessionState; session: LiveSession }) {
   const [q, setQ] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const { qa, asking, askError, suggestion } = state
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0
+  }, [qa, asking, askError, suggestion])
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!q.trim() || asking) return
-    onAsk(q)
+    void session.ask(q)
     setQ('')
   }
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {qa.length === 0 && !asking && (
-          <p className="m-0 py-6 text-center text-sm text-muted">例如：「剛剛說的上線日期是哪天？」</p>
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto" ref={box}>
+        <SuggestionButtons busy={!!suggestion?.busy} onSuggest={(mode) => session.suggest(mode)} />
+        <SuggestionResult suggestion={suggestion} />
+        <div role="group" aria-label="快速提問" className="flex flex-wrap items-center gap-1 text-xs">
+          <span className="mr-1 text-muted">快速提問</span>
+          {questions.map(([label, prompt]) => (
+            <button key={label} type="button" className="btn btn-secondary h-8 px-2 text-xs"
+              disabled={asking} onClick={() => void session.ask(prompt)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {asking && (
+          <p role="status" className="m-0 flex items-center gap-1.5 text-sm text-muted">
+            <LoaderCircle className="size-4 animate-spin" />
+            思考中…
+          </p>
         )}
+        {askError && <p role="alert" className="m-0 text-sm text-danger">{askError}</p>}
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
-          {qa.map((item, i) => (
-            <li key={i} className="flex flex-col gap-1">
-              <p className="m-0 text-sm font-medium">Q：{item.question}</p>
+          {qa.slice().reverse().map((item, i) => (
+            <li key={qa.length - i} className="flex flex-col gap-1 break-words">
+              <p className="m-0 text-sm font-medium">{isMark(item) ? item.question : '提問 · ' + item.question}</p>
               <p className="m-0 text-sm leading-6 whitespace-pre-wrap">{item.answer}</p>
               {item.sources.length > 0 && (
                 <div className="flex flex-wrap gap-1">
@@ -47,24 +64,19 @@ export function LiveAskPanel({
             </li>
           ))}
         </ul>
-        {asking && (
-          <p className="m-0 mt-3 flex items-center gap-1.5 text-sm text-muted">
-            <LoaderCircle className="size-4 animate-spin" />
-            思考中…
-          </p>
-        )}
-        {error && <p className="m-0 mt-2 text-sm text-danger">{error}</p>}
+        <p className="m-0 text-xs text-muted">
+          {state.temporary ? '問答與標記在會議結束後清除。' : '會議中筆記保留最近 50 筆問答與標記。'}
+        </p>
       </div>
       <form onSubmit={submit} className="flex gap-2">
         <input
-          className="input flex-1"
+          className="input min-w-0 flex-1"
           placeholder="問這場會議的內容…"
           aria-label="會議中提問"
           value={q}
-          disabled={disabled}
           onChange={(e) => setQ(e.target.value)}
         />
-        <button type="submit" className="btn btn-primary w-11 px-0" aria-label="送出提問" disabled={!q.trim() || asking || disabled}>
+        <button type="submit" className="btn btn-primary w-11 px-0" aria-label="送出提問" disabled={!q.trim() || asking}>
           <Send className="size-4" />
         </button>
       </form>

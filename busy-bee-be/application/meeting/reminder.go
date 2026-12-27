@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -65,20 +66,46 @@ func (uc *ReminderUC) sweepActionItems(ctx context.Context) {
 		return
 	}
 	for _, it := range due {
-		msg := domainpush.Message{
-			Title: "待辦提醒",
-			Body:  fmt.Sprintf("「%s」今天到期", it.Description),
-			URL:   "/meetings/" + it.MeetingID.String(), // 深連結：所屬會議詳情
-		}
-		if !uc.deliver(ctx, it.UserID, it.ID, msg) {
+		// 原子取得發送權。前一輪還在推播、使用者已勾選或重新排程時，跳過舊快照。
+		claimedAt, err := uc.actionItems.ClaimReminder(ctx, it.ActionItem)
+		if err != nil {
+			slog.ErrorContext(ctx, "reminder.action_claim_failed", "action_item_id", it.ID, "err", err)
 			continue
 		}
-		if err := uc.actionItems.MarkReminded(ctx, it.ID); err != nil {
-			slog.ErrorContext(ctx, "reminder.action_mark_failed", "action_item_id", it.ID, "err", err)
+		if claimedAt == nil {
+			continue
+		}
+		msg := actionReminderMessage(it.ActionItem, *claimedAt)
+		if !uc.deliver(ctx, it.UserID, it.ID, msg) {
+			// 推播逾時可能已耗盡本輪 context，另給短時間取消本次標記。
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			err := uc.actionItems.ReleaseReminder(cleanup, it.ActionItem, *claimedAt)
+			cancel()
+			if err != nil {
+				slog.ErrorContext(ctx, "reminder.action_release_failed", "action_item_id", it.ID, "err", err)
+			}
 			continue
 		}
 		slog.InfoContext(ctx, "reminder.action_sent", "action_item_id", it.ID)
 	}
+}
+
+func actionReminderMessage(item domainactionitem.ActionItem, now time.Time) domainpush.Message {
+	msg := domainpush.Message{
+		Title: "待辦提醒",
+		Body:  fmt.Sprintf("「%s」已到期", item.Description),
+		URL:   "/meetings/" + item.MeetingID.String(),
+	}
+	if item.DueAt != nil {
+		deadline := item.DueAt.In(time.FixedZone("UTC+8", 8*3600)).Format("01/02 15:04")
+		if item.DueAt.After(now) {
+			msg.Title = "待辦提前提醒"
+			msg.Body = fmt.Sprintf("「%s」將於 %s 到期（台灣時間）", item.Description, deadline)
+		} else {
+			msg.Body = fmt.Sprintf("「%s」已於 %s 到期（台灣時間）", item.Description, deadline)
+		}
+	}
+	return msg
 }
 
 // deliver 送出訊息給該用戶所有訂閱；回傳是否應標記已提醒。

@@ -4,6 +4,7 @@ import { CalendarPlus, Check, Pencil, Trash2 } from 'lucide-react'
 
 import type { ActionItem, PendingActionItem } from '../services/api/client'
 import { addToCalendar } from '../services/ics'
+import { ActionItemReminder } from './ActionItemReminder'
 import { speakerColor } from './speakerColor'
 
 type Item = ActionItem | PendingActionItem
@@ -21,6 +22,7 @@ export function ActionItemList({
   onToggle,
   onEdit,
   onRemove,
+  onReminderChange,
   showMeeting = false,
   speakerNames = {},
   speakerOrder = [],
@@ -29,6 +31,7 @@ export function ActionItemList({
   onToggle: (id: string, done: boolean) => void
   onEdit?: (id: string, description: string) => Promise<void> | void
   onRemove?: (id: string) => void
+  onReminderChange: (updated: ActionItem) => void
   showMeeting?: boolean
   speakerNames?: Record<string, string>
   speakerOrder?: string[]
@@ -47,6 +50,7 @@ export function ActionItemList({
           onToggle={onToggle}
           onEdit={onEdit}
           onRemove={onRemove}
+          onReminderChange={onReminderChange}
           showMeeting={showMeeting}
           speakerNames={speakerNames}
           speakerOrder={speakerOrder}
@@ -63,6 +67,7 @@ function ActionItemRow({
   onToggle,
   onEdit,
   onRemove,
+  onReminderChange,
   showMeeting,
   speakerNames,
   speakerOrder,
@@ -72,6 +77,7 @@ function ActionItemRow({
   onToggle: (id: string, done: boolean) => void
   onEdit?: (id: string, description: string) => Promise<void> | void
   onRemove?: (id: string) => void
+  onReminderChange: (updated: ActionItem) => void
   showMeeting: boolean
   speakerNames: Record<string, string>
   speakerOrder: string[]
@@ -171,14 +177,14 @@ function ActionItemRow({
                 </button>
               )}
             </div>
-            {(assigneeName || item.dueText || title) && (
+            {(assigneeName || (!item.dueAt && item.dueText) || title) && (
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 {assigneeName && (
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${assigneeChip}`}>
                     {assigneeName}
                   </span>
                 )}
-                {item.dueText && <span className="text-xs text-muted">{item.dueText}</span>}
+                {!item.dueAt && item.dueText && <span className="text-xs text-muted">{item.dueText}</span>}
                 {title && (
                   <Link to={`/meetings/${item.meetingId}`} className="text-xs text-accent-fg hover:underline">
                     {title}
@@ -186,6 +192,7 @@ function ActionItemRow({
                 )}
               </div>
             )}
+            <ActionItemReminder item={item} onSaved={onReminderChange} />
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             {item.dueAt && !item.done && (

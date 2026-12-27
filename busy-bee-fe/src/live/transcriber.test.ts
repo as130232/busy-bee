@@ -189,3 +189,30 @@ describe('LiveTranscriber', () => {
     expect(FakeSocket.all[0].readyState).toBe(3)
   })
 })
+
+it('手動重連淘汰等候中的舊請求，已關閉的連線不再回傳字幕', async () => {
+  const { t, getToken, events } = make()
+  let resolve!: (t: TokenInfo) => void
+  getToken.mockImplementationOnce(() => new Promise((accept) => { resolve = accept }))
+  const first = t.start()
+  await t.reconnect()
+  resolve(token)
+  await first
+  expect(FakeSocket.all).toHaveLength(1)
+  const socket = FakeSocket.all[0]
+  socket.open()
+  await t.reconnect()
+  socket.result('舊字幕', true)
+  expect(events.finals).toHaveLength(0)
+  t.stop()
+})
+
+it('手動重連取消原本的自動重試，避免多開辨識連線', async () => {
+  const { t } = make()
+  await t.start()
+  FakeSocket.all[0].drop()
+  await t.reconnect()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(FakeSocket.all).toHaveLength(2)
+  t.stop()
+})

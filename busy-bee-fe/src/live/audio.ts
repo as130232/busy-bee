@@ -1,9 +1,11 @@
-// 即時會議音訊（F-LIVE）：音訊來源抽象（Teams 等之後可新增其他來源）、PCM 擷取、混音錄音。
+// 即時會議音訊（F-LIVE）：分頁＋麥克風，或單獨使用麥克風。
+export type AudioMode = 'tab' | 'mic'
 
 /** 音訊來源：remote 為遠端講者（如 Meet 分頁），local 為自己的麥克風（被拒時為 null）。 */
 export interface AudioSource {
   readonly remote: MediaStream | null
   readonly local: MediaStream | null
+  readonly desktop?: boolean
   start(): Promise<void>
   /** 來源結束（使用者停止分享、分頁關閉）。 */
   onEnded(cb: () => void): void
@@ -18,53 +20,105 @@ const MIC_CONSTRAINTS: MediaStreamConstraints = { audio: { echoCancellation: tru
 
 /** 分享時沒勾「分享分頁音訊」。 */
 export class NoTabAudioError extends Error {
-  constructor() {
-    super('沒有取得分頁音訊，請重新分享並勾選「分享分頁音訊」。')
+  constructor(systemAudio = false) {
+    super(systemAudio
+      ? '沒有取得分享的音訊。若瀏覽器或系統不支援桌面音訊，請改選分頁並勾選「分享分頁音訊」，或改用僅麥克風。'
+      : '沒有取得分頁音訊，請重新分享並勾選「分享分頁音訊」，或改用僅麥克風。')
   }
 }
 
-/** 是否可用即時會議：需要桌面版 Chrome 類瀏覽器的分頁音訊分享（手機與 Safari 不支援）。 */
+/** 即時會議至少需要一個可用的音訊來源。 */
 export function isLiveSupported(): boolean {
-  if (typeof navigator === 'undefined') return false
-  const md = navigator.mediaDevices as MediaDevices | undefined
-  if (typeof md?.getDisplayMedia !== 'function') return false
-  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return false
-  return typeof AudioWorkletNode !== 'undefined' && typeof MediaRecorder !== 'undefined'
+  return typeof navigator !== 'undefined' && typeof AudioContext !== 'undefined' &&
+    typeof AudioWorkletNode !== 'undefined' && typeof MediaRecorder !== 'undefined' &&
+    (supportsTabAudio() || typeof navigator.mediaDevices?.getUserMedia === 'function')
 }
 
-/** Google Meet 網頁版：Chrome 分頁音訊（遠端講者）＋麥克風（自己）。 */
+export function supportsTabAudio(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+    !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+}
+
+/** 分頁模式的麥克風權限可選。單路模式則必須取得麥克風。 */
 export class MeetTabSource implements AudioSource {
   remote: MediaStream | null = null
   local: MediaStream | null = null
   micDenied = false
+  desktop = false
   private endedCbs: (() => void)[] = []
   private localEndedCbs: (() => void)[] = []
+  private readonly mode: AudioMode
+  private readonly includeMic: boolean
+  private readonly systemAudio: boolean
+  private stopped = false
+
+  constructor(mode: AudioMode = 'tab', includeMic = true, systemAudio = false) {
+    this.mode = mode
+    this.includeMic = includeMic
+    this.systemAudio = systemAudio
+  }
 
   async start(): Promise<void> {
-    const display = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: true,
-      // Chrome 專屬選項：預設選分頁、不列出 busy-bee 自己
-      ...({ preferCurrentTab: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' } as object),
-    })
+    if (this.mode === 'mic') {
+      try {
+        this.local = await this.openMic()
+      } catch {
+        throw new Error('無法取得麥克風。請允許麥克風權限，並確認沒有其他通話占用。')
+      }
+      return
+    }
+    let display: MediaStream
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: true,
+        // Chrome 專屬選項：預設選分頁、不列出 busy-bee 自己
+        ...({
+          preferCurrentTab: false,
+          selfBrowserSurface: 'exclude',
+          surfaceSwitching: 'exclude',
+          systemAudio: this.systemAudio ? 'include' : 'exclude',
+        } as object),
+      })
+    } catch (error) {
+      if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) {
+        throw new Error('已取消分享或沒有權限。請重新選擇分頁，或改用僅麥克風。')
+      }
+      throw new Error('無法取得分享的分頁。請檢查瀏覽器與系統權限，或改用僅麥克風。')
+    }
+    this.checkActive(display)
+    const surface = display.getVideoTracks()[0]?.getSettings?.().displaySurface
     // 只要音訊；影像軌立刻停掉（不錄畫面）
     display.getVideoTracks().forEach((t) => {
       t.stop()
       display.removeTrack(t)
     })
     const tabAudio = display.getAudioTracks()[0]
-    if (!tabAudio) {
+    if (!tabAudio || tabAudio.readyState === 'ended') {
       display.getTracks().forEach((t) => t.stop())
-      throw new NoTabAudioError()
+      throw new NoTabAudioError(this.systemAudio)
+    }
+    if (surface === 'monitor' || surface === 'window') {
+      if (!this.systemAudio) {
+        display.getTracks().forEach((t) => t.stop())
+        throw new Error('請選擇瀏覽器分頁，或先允許分享桌面系統音訊。')
+      }
+      this.desktop = true
     }
     tabAudio.addEventListener('ended', () => this.endedCbs.forEach((cb) => cb()))
     this.remote = display
 
-    try {
-      this.local = await this.openMic()
-    } catch {
-      this.local = null
-      this.micDenied = true
+    if (this.includeMic) {
+      try {
+        this.local = await this.openMic()
+      } catch {
+        this.local = null
+        this.micDenied = true
+      }
+    }
+    if (this.stopped || display.getAudioTracks()[0]?.readyState === 'ended') {
+      this.stop()
+      throw new Error('分享已中斷，請重新選擇音訊來源。')
     }
   }
 
@@ -86,13 +140,29 @@ export class MeetTabSource implements AudioSource {
 
   private async openMic(): Promise<MediaStream> {
     const stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS)
-    stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+    this.checkActive(stream)
+    const track = stream.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') {
+      stream.getTracks().forEach((t) => t.stop())
+      throw new Error('找不到麥克風音軌')
+    }
+    track.addEventListener('ended', () => {
       if (this.local === stream) this.localEndedCbs.forEach((cb) => cb())
     })
     return stream
   }
 
+  /** 瀏覽器權限對話框無法主動取消。若關閉頁面後才授權，立即釋放，不再要求下一項權限。 */
+  private checkActive(stream: MediaStream): void {
+    if (!this.stopped) return
+    stream.getTracks().forEach((t) => t.stop())
+    throw new Error('已停止收音。')
+  }
+
   stop(): void {
+    this.stopped = true
+    this.endedCbs = []
+    this.localEndedCbs = []
     this.remote?.getTracks().forEach((t) => t.stop())
     this.local?.getTracks().forEach((t) => t.stop())
   }
@@ -137,27 +207,40 @@ export async function startPcmCapture(
   stream: MediaStream,
   sampleRate: number,
   onFrame: (pcm: ArrayBuffer) => void,
+  signal?: AbortSignal,
 ): Promise<PcmCapture> {
+  signal?.throwIfAborted()
   const ctx = new AudioContext({ sampleRate })
-  await ctx.resume() // 非使用者手勢內建立時可能是 suspended，會收不到音訊
-  const url = URL.createObjectURL(new Blob([PCM_WORKLET], { type: 'application/javascript' }))
+  const cancel = () => { void ctx.close().catch(() => {}) }
+  signal?.addEventListener('abort', cancel, { once: true })
   try {
-    await ctx.audioWorklet.addModule(url)
+    await ctx.resume()
+    signal?.throwIfAborted()
+    const url = URL.createObjectURL(new Blob([PCM_WORKLET], { type: 'application/javascript' }))
+    try {
+      await ctx.audioWorklet.addModule(url)
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+    signal?.throwIfAborted()
+    const src = ctx.createMediaStreamSource(stream)
+    const node = new AudioWorkletNode(ctx, 'pcm-capture', { channelCount: 1, channelCountMode: 'explicit' })
+    node.port.onmessage = (e: MessageEvent<Float32Array>) => onFrame(floatTo16BitPCM(e.data))
+    src.connect(node)
+    return {
+      stop() {
+        node.port.onmessage = null
+        src.disconnect()
+        node.disconnect()
+        void ctx.close()
+      },
+      contextState: () => ctx.state,
+    }
+  } catch (error) {
+    if (!signal?.aborted) cancel()
+    throw error
   } finally {
-    URL.revokeObjectURL(url)
-  }
-  const src = ctx.createMediaStreamSource(stream)
-  const node = new AudioWorkletNode(ctx, 'pcm-capture', { channelCount: 1, channelCountMode: 'explicit' })
-  node.port.onmessage = (e: MessageEvent<Float32Array>) => onFrame(floatTo16BitPCM(e.data))
-  src.connect(node)
-  return {
-    stop() {
-      node.port.onmessage = null
-      src.disconnect()
-      node.disconnect()
-      void ctx.close()
-    },
-    contextState: () => ctx.state,
+    signal?.removeEventListener('abort', cancel)
   }
 }
 
@@ -172,6 +255,8 @@ export interface MixedRecorder {
   stop(): Promise<void>
   /** 目前混音（實際錄進檔案的聲音）的峰值振幅 0–1；偵測「錄到的是靜音」用。 */
   peak(): number
+  /** 原始音軌的振幅，與是否開啟這一路的即時辨識無關。 */
+  streamPeak(stream: MediaStream): number
   /** AudioContext 狀態，診斷無聲用。 */
   contextState(): string
   /** 錄音中加入一路音訊（如麥克風斷線後重新取得的串流）。 */
@@ -185,34 +270,56 @@ export function pickRecorderMime(): string {
   return 'audio/webm'
 }
 
-/** 把多路音訊（分頁＋麥克風）混成一路錄音；每 CHUNK_MS 回呼一塊。 */
-export function startMixedRecorder(streams: MediaStream[], onChunk: (blob: Blob) => void): MixedRecorder {
+/** onChunk 為 null 時僅量測音量，不建立 MediaRecorder、不產生錄音。 */
+export function startMixedRecorder(streams: MediaStream[], onChunk: ((blob: Blob) => void) | null): MixedRecorder {
   const ctx = new AudioContext()
-  void ctx.resume() // 非使用者手勢內建立時可能是 suspended，錄音會是無聲
+  try {
+    return connectAudio(ctx, streams, onChunk)
+  } catch (error) {
+    void ctx.close()
+    throw error
+  }
+}
+
+function connectAudio(ctx: AudioContext, streams: MediaStream[], onChunk: ((blob: Blob) => void) | null): MixedRecorder {
+  void ctx.resume().catch(() => {}) // 若無法啟動，由 15 秒靜音偵測提示。
   const dest = ctx.createMediaStreamDestination()
   const analyser = ctx.createAnalyser()
   analyser.fftSize = 2048
   const samples = new Float32Array(analyser.fftSize)
+  const peak = (node: AnalyserNode) => {
+    node.getFloatTimeDomainData(samples)
+    let max = 0
+    for (const v of samples) max = Math.max(max, Math.abs(v))
+    return max
+  }
+  const meters = new Map<MediaStream, AnalyserNode>()
   const connect = (s: MediaStream) => {
     const src = ctx.createMediaStreamSource(s)
     src.connect(dest)
     src.connect(analyser)
+    const meter = ctx.createAnalyser()
+    meter.fftSize = analyser.fftSize
+    src.connect(meter)
+    meters.set(s, meter)
     return src
   }
   const sources = streams.map(connect)
   const mimeType = pickRecorderMime()
-  const recorder = new MediaRecorder(dest.stream, { mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND })
-  recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) onChunk(e.data)
+  let recorder: MediaRecorder | undefined
+  if (onChunk) {
+    recorder = new MediaRecorder(dest.stream, { mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND })
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) onChunk(e.data)
+    }
+    recorder.start(CHUNK_MS)
   }
-  recorder.start(CHUNK_MS)
   return {
     mimeType,
-    peak: () => {
-      analyser.getFloatTimeDomainData(samples)
-      let max = 0
-      for (const v of samples) max = Math.max(max, Math.abs(v))
-      return max
+    peak: () => peak(analyser),
+    streamPeak: (s) => {
+      const meter = meters.get(s)
+      return meter ? peak(meter) : 0
     },
     contextState: () => ctx.state,
     addStream: (s) => {
@@ -222,10 +329,11 @@ export function startMixedRecorder(streams: MediaStream[], onChunk: (blob: Blob)
       new Promise<void>((resolve) => {
         const finish = () => {
           sources.forEach((s) => s.disconnect())
+          meters.clear()
           void ctx.close()
           resolve()
         }
-        if (recorder.state === 'inactive') {
+        if (!recorder || recorder.state === 'inactive') {
           finish()
           return
         }

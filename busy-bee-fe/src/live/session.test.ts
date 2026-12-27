@@ -51,10 +51,12 @@ function setup(over: Partial<SessionDeps> = {}) {
     mimeType: 'audio/webm;codecs=opus',
     stop: vi.fn(async () => onChunk?.(new Blob(['tail']))),
     peak: vi.fn(() => audio.peak),
+    streamPeak: vi.fn((s: MediaStream) => s.id === 'mic' ? 0.2 : 0.7),
     contextState: () => 'running',
     addStream: vi.fn(),
   }
   const api = {
+    deleteMeeting: vi.fn(async () => {}),
     startLiveMeeting: vi.fn(async () => ({ meeting: { id: 'm1', title: '週會' } })),
     getLiveToken: vi.fn(async () => ({ accessToken: 'jwt', expiresIn: 30, model: 'nova-3', language: 'zh-TW', keyterms: [], usage: { usedMinutes: 0, limitMinutes: 3000, overLimit: false } })),
     sendLiveHeartbeat: vi.fn(async () => ({ usage: { usedMinutes: 5, limitMinutes: 3000, overLimit: false } })),
@@ -76,7 +78,15 @@ function setup(over: Partial<SessionDeps> = {}) {
     list: vi.fn(async () => []),
   }
   const upload = vi.fn(async (_u: string, _h: Record<string, string>, _b: Blob, p: (n: number) => void) => p(100))
+  const assist = vi.fn(async () => 'AI 回覆')
+  const startRecorder: SessionDeps['startRecorder'] = vi.fn((streams, cb) => {
+    onChunk = cb ?? undefined
+    cb?.(new Blob(['head']))
+    return recorder
+  })
   const deps: SessionDeps = {
+    ownerId: 'a',
+    assist,
     getIdToken: async () => 'id',
     api: api as unknown as SessionDeps['api'],
     createSource: () => source,
@@ -85,11 +95,7 @@ function setup(over: Partial<SessionDeps> = {}) {
       onFrame(new ArrayBuffer(4))
       return { stop: vi.fn(), contextState: () => 'running' }
     }),
-    startRecorder: (_streams, cb) => {
-      onChunk = cb
-      cb(new Blob(['head']))
-      return recorder
-    },
+    startRecorder,
     createTranscriber: (opts) => {
       const t = new FakeTranscriber(opts)
       transcribers.push(t)
@@ -100,7 +106,7 @@ function setup(over: Partial<SessionDeps> = {}) {
     ...over,
   }
   const session = new LiveSession(deps)
-  return { session, api, store, upload, transcribers, pcmStreams, source, recorder, audio, chunks, ended: () => endedCb?.(), micEnded: () => micEndedCb?.(), newMic }
+  return { session, api, store, upload, transcribers, pcmStreams, source, recorder, audio, chunks, ended: () => endedCb?.(), micEnded: () => micEndedCb?.(), newMic, assist, startRecorder }
 }
 
 const startInput = { title: '週會', scenario: 'meeting' as const, language: 'zh-TW' as const, micTranscription: false, contexts: [] }
@@ -112,11 +118,102 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('LiveSession', () => {
+  it('即時輔助模式不建立錄音或本機備份，結束時只刪除會議，失敗可重試', async () => {
+    const { session, startRecorder, store, api, upload, transcribers } = setup()
+    await session.start({ ...startInput, temporary: true })
+    expect(api.startLiveMeeting).toHaveBeenCalledWith('id', expect.objectContaining({ temporary: true }))
+    expect(startRecorder).toHaveBeenCalledWith(expect.any(Array), null)
+    transcribers[0].opts.onFinal('內容')
+    session.mark()
+    await session.ask('問題')
+    await session.updateNotesNow()
+    api.deleteMeeting.mockRejectedValueOnce(new Error())
+    await session.finish()
+    expect(session.getState().phase).toBe('error')
+    await session.retryUpload()
+    expect(api.deleteMeeting).toHaveBeenCalledTimes(2)
+    expect(api.deleteMeeting).toHaveBeenCalledWith('id', 'm1')
+    expect(api.finishLive).not.toHaveBeenCalled()
+    expect(api.completeUpload).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+    Object.values(store).forEach((fn) => expect(fn).not.toHaveBeenCalled())
+    expect(session.getState()).toMatchObject({ phase: 'done', meetingId: null, lines: [], qa: [] })
+  })
+
+  it('排程不得使用僅即時輔助，避免刪除原始紀錄', async () => {
+    const { session, source, api } = setup()
+    await session.start({ ...startInput, temporary: true, scheduledMeetingId: 'm0' })
+    expect(session.getState().error).toContain('排程')
+    expect(source.start).not.toHaveBeenCalled()
+    expect(api.deleteMeeting).not.toHaveBeenCalled()
+  })
+
+  it('單路麥克風僅錄製、辨識與計時一次，現場發言不視為本人', async () => {
+    const { session, source, startRecorder, pcmStreams, api, transcribers } = setup()
+    await session.start({ ...startInput, mode: 'mic', projectId: 'p1' })
+    expect(api.startLiveMeeting).toHaveBeenCalledWith('id', expect.objectContaining({ projectId: 'p1' }))
+    expect(startRecorder).toHaveBeenCalledWith([source.local], expect.any(Function))
+    expect(pcmStreams).toEqual([source.local])
+    expect(session.getState()).toMatchObject({ remoteState: 'off', localState: 'open' })
+    transcribers[0].opts.onFinal('現場發言')
+    await session.ask('剛剛說了什麼')
+    expect(api.askLive).toHaveBeenCalledWith('id', 'm1', expect.objectContaining({ transcript: '[14:03] 現場: 現場發言' }))
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(api.sendLiveHeartbeat).toHaveBeenCalledWith('id', 'm1', 300)
+  })
+
+  it('分頁與麥克風分別量測，雙路僅算一份用量', async () => {
+    const { session, api } = setup()
+    await session.start({ ...startInput, micTranscription: true })
+    expect(session.level('remote')).toBe(0.7)
+    expect(session.level('local')).toBe(0.2)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(api.sendLiveHeartbeat).toHaveBeenCalledWith('id', 'm1', 300)
+  })
+
+  it('標記時間及最近原句隨筆記保存，AI 建議與標記都不傳入手動問答歷史', async () => {
+    const { session, store, transcribers, api, assist } = setup()
+    await session.start(startInput)
+    transcribers[0].opts.onFinal('議程')
+    vi.advanceTimersByTime(65000)
+    session.mark()
+    const mark = expect.objectContaining({ question: '使用者標記 · 1:05', answer: '最近一句「議程」' })
+    expect(store.saveNotes).toHaveBeenCalledWith('m1', expect.objectContaining({ qa: [mark] }))
+    session.suggest('closing')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(assist).toHaveBeenCalledWith('m1', 'closing', '[14:03] 對方: 議程')
+    expect(session.getState().suggestion?.text).toBe('AI 回覆')
+    await session.ask('議程？')
+    expect(api.askLive).toHaveBeenCalledWith('id', 'm1', expect.objectContaining({ history: [] }))
+    await session.finish()
+    expect(api.finishLive).toHaveBeenCalledWith('id', 'm1', expect.objectContaining({ qa: [mark, expect.objectContaining({ question: '議程？' })] }))
+  })
+
+  it('雙語字幕只翻譯啟用後定稿的句子，且不存入會議', async () => {
+    const { session, transcribers, assist, api } = setup()
+    await session.start(startInput)
+    const t = transcribers[0].opts
+    t.onFinal('之前')
+    session.setTranslation('translate-en')
+    t.onInterim('暫存')
+    t.onGap(5)
+    t.onFinal('確認')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(assist).toHaveBeenCalledExactlyOnceWith('m1', 'translate-en', '確認')
+    expect(session.getState().translations).toEqual({ 3: 'AI 回覆' })
+    t.onFinal('待翻譯')
+    await session.finish()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(assist).toHaveBeenCalledTimes(1)
+    expect(api.finishLive).toHaveBeenCalledWith('id', 'm1', { qa: [], notes: { current: '', points: [] } })
+  })
+
   it('開始：建立紀錄、本機備份、只即時辨識分頁（省錢版）', async () => {
     const { session, api, store, transcribers, pcmStreams } = setup()
     await session.start(startInput)
     expect(api.startLiveMeeting).toHaveBeenCalledWith('id', expect.objectContaining({ title: '週會', contentType: 'audio/webm' }))
-    expect(store.begin).toHaveBeenCalledWith(expect.objectContaining({ meetingId: 'm1', mimeType: 'audio/webm;codecs=opus' }))
+    expect(api.startLiveMeeting.mock.calls[0][1]).not.toHaveProperty('temporary')
+    expect(store.begin).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'a', meetingId: 'm1', mimeType: 'audio/webm;codecs=opus' }))
     expect(transcribers).toHaveLength(1)
     expect(pcmStreams).toEqual([{ id: 'tab' }])
     expect(transcribers[0].pushed).toHaveLength(1)
@@ -332,4 +429,23 @@ describe('LiveSession', () => {
     await session.reconnectMic()
     expect(session.getState()).toMatchObject({ micEnded: true, micError: '找不到麥克風', micReconnecting: false })
   })
+})
+
+it('等待 PCM 擷取啟動時卸載，取消等待且不會啟動識別或殘留計時器', async () => {
+  let signal!: AbortSignal
+  const { session, source, transcribers } = setup({
+    startPcm: async (_, _rate, _onFrame, abort) => {
+      signal = abort
+      return new Promise((_resolve, reject) => abort.addEventListener('abort', () => reject(new Error())))
+    },
+  })
+  const pending = session.start(startInput)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(signal.aborted).toBe(false)
+  session.dispose()
+  await pending
+  expect(signal.aborted).toBe(true)
+  expect(source.stop).toHaveBeenCalled()
+  expect(transcribers[0].started).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
 })

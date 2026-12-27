@@ -29,7 +29,7 @@ func (uc *AudioURLUC) Execute(ctx context.Context, userID, meetingID uuid.UUID) 
 		}
 		return "", apperr.Wrap(err, errcode.Internal)
 	}
-	if m.AudioGCSPath == "" {
+	if m.AudioDeleting || m.AudioGCSPath == "" {
 		return "", apperr.New(errcode.NotFound) // 尚無音檔（如排程會議）
 	}
 	url, err := uc.storage.SignedDownloadURL(ctx, m.AudioGCSPath)

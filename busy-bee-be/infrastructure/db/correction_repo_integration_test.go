@@ -18,7 +18,7 @@ func TestCorrectionRepo_CreateLimitsAndActive(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	u := testUser(t, pool)
-	m, err := NewMeetingRepo(pool).Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "校正", Status: domainmeeting.StatusCompleted, Transcript: "t"})
+	m, err := NewMeetingRepo(pool).Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "校正", AudioGCSPath: "audio/test.webm", Status: domainmeeting.StatusCompleted, Transcript: "t"})
 	if err != nil {
 		t.Fatalf("create meeting: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestCorrectionRepo_ApplyAndRevert(t *testing.T) {
 	items := NewActionItemRepo(pool)
 	repo := NewCorrectionRepo(pool)
 
-	m, err := meetings.Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "校正", Status: domainmeeting.StatusCompleted, Transcript: "A: 小娃"})
+	m, err := meetings.Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "校正", AudioGCSPath: "audio/test.webm", Status: domainmeeting.StatusCompleted, Transcript: "A: 小娃"})
 	if err != nil {
 		t.Fatalf("create meeting: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestActionItemRepo_UpdateDescriptionMarksEdited(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	u := testUser(t, pool)
-	m, _ := NewMeetingRepo(pool).Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "x", Status: domainmeeting.StatusCompleted})
+	m, _ := NewMeetingRepo(pool).Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "x", AudioGCSPath: "audio/test.webm", Status: domainmeeting.StatusCompleted})
 	items := NewActionItemRepo(pool)
 	it, _ := items.Insert(ctx, m.ID, u.ID, domainactionitem.Extracted{Description: "原"}, 0)
 	if it.Edited || it.Source != "llm" {
@@ -169,7 +169,7 @@ func TestCorrectionRepo_ApplyAndRevertRespectConcurrentUserChanges(t *testing.T)
 	items := NewActionItemRepo(pool)
 	repo := NewCorrectionRepo(pool)
 
-	m, _ := meetings.Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "併發", Status: domainmeeting.StatusCompleted})
+	m, _ := meetings.Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "併發", AudioGCSPath: "audio/test.webm", Status: domainmeeting.StatusCompleted})
 	orig := []domainmeeting.TranscriptSegment{{Speaker: "A", Text: "小娃"}, {Speaker: "B", Text: "接流"}}
 	if _, err := meetings.UpdateTranscriptSegments(ctx, m.ID, u.ID, orig, "x"); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestCorrectionRepo_GuidanceRoundTrip(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	u := testUser(t, pool)
-	m, err := NewMeetingRepo(pool).Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "補充", Status: domainmeeting.StatusCompleted, Transcript: "t"})
+	m, err := NewMeetingRepo(pool).Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "補充", AudioGCSPath: "audio/test.webm", Status: domainmeeting.StatusCompleted, Transcript: "t"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -164,7 +164,7 @@ func (c *GeminiClient) Summarize(ctx context.Context, transcript string, scenari
 // sources 以「[n] 標題\n內容」注入 {{SOURCES}}（內容型問題，[n] 標註出處）；
 // meetings 以「- 日期｜標題：摘要」注入 {{MEETINGS}}（列舉/時間型問題）；
 // {{TODAY}}（UTC+8 今日）供模型判讀「這週/上週」；prompt 要求僅依資料作答、不杜撰。
-func (c *GeminiClient) Answer(ctx context.Context, question string, sources []domainsearch.QASource, meetings []domainsearch.MeetingBrief) (string, error) {
+func (c *GeminiClient) Answer(ctx context.Context, question string, history []string, sources []domainsearch.QASource, meetings []domainsearch.MeetingBrief) (string, error) {
 	raw, err := promptFS.ReadFile(promptCrossMeetingQA)
 	if err != nil {
 		return "", fmt.Errorf("llm.Answer read %s: %w", promptCrossMeetingQA, err)
@@ -184,10 +184,14 @@ func (c *GeminiClient) Answer(ctx context.Context, question string, sources []do
 	}
 
 	today := time.Now().UTC().Add(8 * time.Hour).Format("2006-01-02")
-	prompt := strings.ReplaceAll(string(raw), "{{SOURCES}}", orNone(srcB.String()))
-	prompt = strings.ReplaceAll(prompt, "{{MEETINGS}}", orNone(metB.String()))
-	prompt = strings.ReplaceAll(prompt, "{{QUESTION}}", question)
-	prompt = strings.ReplaceAll(prompt, "{{TODAY}}", today)
+	// 單次替換，逐字稿或對話裡的模板字串不可展開成其他資料。
+	prompt := strings.NewReplacer(
+		"{{SOURCES}}", orNone(srcB.String()),
+		"{{MEETINGS}}", orNone(metB.String()),
+		"{{HISTORY}}", orNone(strings.Join(history, "\n")),
+		"{{QUESTION}}", question,
+		"{{TODAY}}", today,
+	).Replace(string(raw))
 	return c.complete(ctx, promptCrossMeetingQA, prompt)
 }
 

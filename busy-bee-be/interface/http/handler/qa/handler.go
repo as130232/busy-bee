@@ -1,4 +1,4 @@
-// Package qa 提供跨會議 RAG 問答 HTTP handler（單次問答、無狀態）。
+// Package qa 提供跨會議 RAG 問答 HTTP handler（前端提供範圍與歷史，後端無狀態）。
 package qa
 
 import (

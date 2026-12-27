@@ -128,3 +128,32 @@ func TestChunkRepo_MeetingsWithoutChunks(t *testing.T) {
 		t.Errorf("missing meeting %s should appear in results", missing.ID)
 	}
 }
+
+func TestChunkRepo_QAScopeAppliedBeforeLimit(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	user := testUser(t, pool)
+	other := testUser(t, pool)
+	chosen := completedMeeting(t, pool, user.ID, "指定會議", "限定內容")
+	excluded := completedMeeting(t, pool, user.ID, "不在範圍中", "其他內容")
+	foreign := completedMeeting(t, pool, other.ID, "其他使用者", "不可檢索")
+	repo := NewChunkRepo(pool)
+	for _, m := range []domainmeeting.Meeting{chosen, excluded, foreign} {
+		vec := mkVec(1)
+		if m.ID == chosen.ID {
+			vec[0] = -1 // 最相似的會議不在指定範圍內
+		}
+		if err := repo.Upsert(ctx, []search.Chunk{{MeetingID: m.ID, UserID: m.UserID, Content: m.Title, Embedding: vec}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := []uuid.UUID{chosen.ID, foreign.ID}
+	results, err := repo.SearchSimilarForQA(ctx, user.ID, mkVec(1), 1, scope)
+	if err != nil || len(results) != 1 || results[0].MeetingID != chosen.ID {
+		t.Fatalf("限定搜尋錯誤：%+v %v", results, err)
+	}
+	catalog, err := NewMeetingRepo(pool).ListQACatalog(ctx, user.ID, scope, 1)
+	if err != nil || len(catalog) != 1 || catalog[0].ID != chosen.ID {
+		t.Fatalf("限定目錄錯誤：%+v %v", catalog, err)
+	}
+}

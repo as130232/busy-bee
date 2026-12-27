@@ -9,6 +9,7 @@ type sourceResponse struct {
 	MeetingID string `json:"meetingId"`
 	Title     string `json:"title"`
 	Snippet   string `json:"snippet"`
+	StartMs   *int   `json:"startMs,omitempty"`
 }
 
 type answerResponse struct {
@@ -25,6 +26,7 @@ func toAnswerResponse(r domainsearch.QAResult) answerResponse {
 			MeetingID: s.MeetingID.String(),
 			Title:     s.Title,
 			Snippet:   s.Content,
+			StartMs:   s.StartMs,
 		})
 	}
 	return answerResponse{Answer: r.Answer, NoMatch: r.NoMatch, Sources: sources}

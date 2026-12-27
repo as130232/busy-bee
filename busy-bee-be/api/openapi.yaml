@@ -215,6 +215,99 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/users/me/library:
+    get:
+      tags: [users]
+      summary: 取得本人的專案、詞彙和新錄音保存偏好
+      operationId: getLibrary
+      responses:
+        "200": { $ref: "#/components/responses/LibraryResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [users]
+      summary: 以目前版本儲存個人知識庫
+      operationId: saveLibrary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Library" }
+      responses:
+        "200": { $ref: "#/components/responses/LibraryResult" }
+        "409": { description: 版本過舊，請重讀 }
+  /api/v1/users/me/projects/{projectId}/history:
+    get:
+      tags: [users]
+      summary: 最近 30 場個人專案會議的決議、待確認事項與未完成待辦
+      operationId: projectHistory
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: 專案歷史
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+  /api/v1/meetings/{id}/project:
+    patch:
+      tags: [meetings]
+      summary: 變更本人的會議所屬專案，空字串代表移出
+      operationId: setMeetingProject
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectId]
+              properties:
+                projectId: { type: string, maxLength: 36 }
+      responses:
+        "200": { description: 已更新 }
+        "404": { description: 找不到該筆會議或專案 }
+  /api/v1/meetings/{id}/audio:
+    delete:
+      tags: [meetings]
+      summary: 刪除本人已完成會議的錄音，保留文字
+      operationId: deleteAudio
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: 音檔已刪除 }
+        "409": { description: 尚在處理或校正中 }
+  /api/v1/meetings/{id}/assist:
+    post:
+      tags: [meetings]
+      summary: 本場即時輔助、選段翻譯、會後問答與文件草稿
+      operationId: assistMeeting
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistInput" }
+      responses:
+        "200":
+          description: 建議或草稿，不寫回會議
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: object, required: [text], properties: { text: { type: string } } }
+        "400": { description: 輸入不合法 }
+        "429": { description: 每位使用者每兩秒一次，翻譯獨立計算 }
+
   /api/v1/meetings/qa:
     post:
       tags: [meetings]
@@ -236,6 +329,8 @@ paths:
                   type: string
                   description: 自然語言問題（過長會以 rune 截斷至 500）。
                   example: 上週產品會議決定了什麼？
+                meetingIds: { type: array, minItems: 1, maxItems: 100, items: { type: string, format: uuid } }
+                history: { type: array, maxItems: 4, items: { type: string, maxLength: 1000 } }
       responses:
         "200":
           description: 問答結果
@@ -266,6 +361,7 @@ paths:
                                 meetingId: { type: string, format: uuid }
                                 title: { type: string }
                                 snippet: { type: string, description: 命中片段內容 }
+                                startMs: { type: integer }
         "400":
           description: question 空白或格式錯誤（errCode 40001）
           content:
@@ -926,6 +1022,8 @@ paths:
                 scenario: { type: string, enum: [meeting, casual, interview, idea] }
                 language: { type: string, enum: [zh-TW, en-US, auto], description: "串流辨識 auto 退回 zh-TW" }
                 contentType: { type: string, enum: [audio/webm, audio/mp4], description: "錄音格式（決定音檔副檔名）" }
+                projectId: { type: string, format: uuid }
+                temporary: { type: boolean, default: false, description: 僅即時會議，禁止排程與上傳，正常結束要刪除，超過一天無心跳將補清 }
                 scheduledMeetingId: { type: string, format: uuid, description: "從此排程開始（沿用其會前資料）" }
       responses:
         "200":
@@ -1426,7 +1524,7 @@ paths:
   /api/v1/action-items/{id}:
     patch:
       tags: [meetings]
-      summary: 更新待辦（帶 description 改內容，帶 done 改完成狀態）
+      summary: 更新待辦內容、完成狀態或到期提醒（擇一）
       operationId: updateActionItem
       parameters:
         - name: id
@@ -1442,6 +1540,11 @@ paths:
               properties:
                 done: { type: boolean, description: 完成狀態（擇一提供） }
                 description: { type: string, description: 待辦內容（擇一提供） }
+                dueAt: { type: string, format: date-time, description: 未來的到期時間，與 remindBeforeMin 一起提供 }
+                remindBeforeMin:
+                  type: integer
+                  enum: [0, 60, 1440, 4320]
+                  description: 到期當時或提前 1 小時、1 天、3 天提醒，同一次到期只提醒一次
       responses:
         "200":
           description: 已更新
@@ -1458,6 +1561,11 @@ paths:
                         properties:
                           actionItem:
                             $ref: "#/components/schemas/ActionItem"
+        "400":
+          description: 請擇一更新。設定提醒須提供未來的到期時間和支援的提前分鐘數。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -1500,6 +1608,45 @@ components:
       description: Firebase ID token
 
   schemas:
+    HistoryEntry:
+      type: object
+      required: [meetingId, title, date, summary, sections, pending]
+      properties:
+        meetingId: { type: string, format: uuid }
+        title: { type: string }
+        date: { type: string, format: date-time }
+        summary: { type: string }
+        sections: { type: array, items: { $ref: "#/components/schemas/SummarySection" } }
+        pending: { type: array, items: { type: string } }
+    Library:
+      type: object
+      required: [version, terms, projects, retention]
+      properties:
+        version: { type: integer, minimum: 0 }
+        terms: { type: array, maxItems: 80, items: { $ref: "#/components/schemas/Term" } }
+        projects: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/Project" } }
+        retention: { type: string, enum: [keep, text, week, month] }
+    Term:
+      type: object
+      required: [word, alias]
+      properties:
+        word: { type: string, minLength: 1, maxLength: 64 }
+        alias: { type: string, maxLength: 64 }
+    Project:
+      type: object
+      required: [id, name, background, terms]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        background: { type: string, maxLength: 10000 }
+        terms: { type: array, maxItems: 80, items: { $ref: "#/components/schemas/Term" } }
+    AssistInput:
+      type: object
+      required: [mode, text]
+      properties:
+        mode: { type: string, enum: [translate-zh, translate-en, reply, follow-up, risks, explain, reply-en, closing, coach, document, ask] }
+        text: { type: string, maxLength: 12000 }
+        instruction: { type: string, maxLength: 1000 }
     Envelope:
       type: object
       description: 統一 response envelope
@@ -1549,6 +1696,10 @@ components:
           type: array
           items: { type: string }
           description: "使用者自訂標籤（手動分類/篩選）"
+        projectId: { type: string }
+        suggestedTitle: { type: string }
+        audioDeleted: { type: boolean }
+        audioExpiresAt: { type: string, format: date-time }
         imported: { type: boolean, description: "true 表示由貼連結匯入（非錄音/上傳）" }
         summary: { type: string, description: "一句話摘要（TL;DR），未處理則不出現" }
         durationSeconds: { type: integer }
@@ -1581,6 +1732,7 @@ components:
         text: { type: string }
         startMs: { type: integer, description: 起始毫秒 }
         endMs: { type: integer, description: 結束毫秒 }
+        lowConfidence: { type: boolean, description: 有辨識信心偏低的字詞 }
         manuallyEdited: { type: boolean, description: 使用者手動修正過（AI 校正不會覆蓋） }
         originalText: { type: string, description: AI 校正前的文字；有值代表此段被 AI 校正修改過 }
 
@@ -1692,7 +1844,7 @@ components:
 
     ActionItem:
       type: object
-      required: [id, meetingId, description, assignee, dueText, done, createdAt]
+      required: [id, meetingId, description, assignee, dueText, remindBeforeMin, done, createdAt]
       properties:
         id: { type: string, format: uuid }
         meetingId: { type: string, format: uuid }
@@ -1706,7 +1858,12 @@ components:
         dueAt:
           type: string
           format: date-time
-          description: 解析後到期時點（供提醒/行事曆）；無法解析時省略
+          description: 到期時點（供提醒與行事曆），未設定時省略
+        remindBeforeMin:
+          type: integer
+          enum: [0, 60, 1440, 4320]
+          description: 到期前幾分鐘提醒，預設 0 代表到期當時
+        remindedAt: { type: string, format: date-time, description: 本次提醒的處理時間，未處理則省略 }
         done: { type: boolean }
         createdAt: { type: string, format: date-time }
 
@@ -1719,6 +1876,16 @@ components:
             meetingTitle: { type: string }
 
   responses:
+    LibraryResult:
+      description: 個人資料
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Envelope"
+              - type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Library" }
     Unauthorized:
       description: 未帶有效 Firebase ID token（errCode 40101）
       content:

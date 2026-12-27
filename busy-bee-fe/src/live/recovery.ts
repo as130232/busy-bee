@@ -3,6 +3,7 @@ import type { completeUpload, deleteMeeting, finishLive } from '../services/api/
 import type { StoredSession } from './recordingStore'
 
 export interface RecoveryDeps {
+  ownerId: string
   getIdToken: () => Promise<string>
   store: {
     getRecording(meetingId: string): Promise<Blob | null>
@@ -16,12 +17,17 @@ export interface RecoveryDeps {
   upload: (url: string, headers: Record<string, string>, blob: Blob, onProgress: (p: number) => void) => Promise<void>
 }
 
+function requireOwner(deps: RecoveryDeps, session: StoredSession): void {
+  if (!deps.ownerId || deps.ownerId !== session.ownerId) throw new Error('請使用原帳號處理這份錄音備份')
+}
+
 /** 上傳救回的錄音：finish（冪等，已結束會重發上傳 URL）→ 直傳 → complete-upload → 清本機。 */
 export async function uploadRecovered(
   deps: RecoveryDeps,
   session: StoredSession,
   onProgress: (p: number) => void,
 ): Promise<void> {
+  requireOwner(deps, session)
   const blob = await deps.store.getRecording(session.meetingId)
   if (!blob) throw new Error('本機找不到這場會議的錄音')
   const idToken = await deps.getIdToken()
@@ -33,11 +39,13 @@ export async function uploadRecovered(
 }
 
 /** 捨棄：刪除紀錄（已不存在也無妨）與本機備份。 */
-export async function discardRecovered(deps: RecoveryDeps, meetingId: string): Promise<void> {
+export async function discardRecovered(deps: RecoveryDeps, session: StoredSession): Promise<void> {
+  requireOwner(deps, session)
+  const { meetingId } = session
   try {
     await deps.api.deleteMeeting(await deps.getIdToken(), meetingId)
-  } catch {
-    /* 紀錄可能已被刪除；本機備份照樣清掉 */
+  } catch (error) {
+    if (!(error instanceof Error && 'status' in error && error.status === 404)) throw error
   }
   await deps.store.remove(meetingId)
 }

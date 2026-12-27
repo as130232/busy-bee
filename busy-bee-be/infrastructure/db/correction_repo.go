@@ -48,6 +48,16 @@ func (r *CorrectionRepo) CreateWithSnapshot(ctx context.Context, meetingID, user
 	var out domaincorrection.Correction
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
+		if _, err := q.LockAudio(ctx, sqlcgen.LockAudioParams{ID: meetingID, UserID: userID}); err != nil {
+			return err
+		}
+		current, err := q.GetMeetingForUser(ctx, sqlcgen.GetMeetingForUserParams{ID: meetingID, UserID: userID})
+		if err != nil {
+			return err
+		}
+		if current.AudioDeleting || current.AudioGcsPath == "" {
+			return domaincorrection.ErrAudioUnavailable
+		}
 		n, err := q.CountCorrectionsForMeeting(ctx, sqlcgen.CountCorrectionsForMeetingParams{MeetingID: meetingID, UserID: userID})
 		if err != nil {
 			return fmt.Errorf("db.CreateCorrection count: %w", err)

@@ -5,6 +5,7 @@ import { Mic, Search, SlidersHorizontal, X } from 'lucide-react'
 import { MeetingList } from '../components/MeetingList'
 import { scenarioThemes } from '../components/scenarioTheme'
 import { Sheet } from '../components/Sheet'
+import { useLibrary } from '../hooks/useLibrary'
 import { useMeetings } from '../hooks/useMeetings'
 import { scenarioLabels, type Meeting, type Scenario } from '../services/api/client'
 
@@ -47,6 +48,8 @@ export function MeetingsPage() {
   const [scenario, setScenario] = useState<ScenarioFilter>('all')
   const [source, setSource] = useState<SourceFilter>('all')
   const [tag, setTag] = useState<string | null>(null)
+  const { library } = useLibrary()
+  const [projectId, setProjectId] = useState('')
   const [filterOpen, setFilterOpen] = useState(false)
   const navigate = useNavigate()
 
@@ -63,18 +66,19 @@ export function MeetingsPage() {
   const filtered = useMemo(
     () =>
       list.filter((m: Meeting) => {
+        if (projectId && m.projectId !== projectId) return false
         if (scenario !== 'all' && m.scenario !== scenario) return false
         if (source === 'recorded' && m.imported) return false
         if (source === 'imported' && !m.imported) return false
         if (tag && !(m.tags ?? []).includes(tag)) return false
         return true
       }),
-    [list, scenario, source, tag],
+    [list, scenario, source, tag, projectId],
   )
 
   const scenarioKeys = Object.keys(scenarioLabels) as Scenario[]
   // 進階篩選（來源、標籤）收在 Sheet，作用中的數量顯示在「篩選」鈕上
-  const advancedCount = (source !== 'all' ? 1 : 0) + (tag ? 1 : 0)
+  const advancedCount = (source !== 'all' ? 1 : 0) + (tag ? 1 : 0) + (projectId ? 1 : 0)
   const filtering = Boolean(search) || scenario !== 'all' || advancedCount > 0
 
   return (
@@ -133,6 +137,15 @@ export function MeetingsPage() {
               </Chip>
             </div>
           </div>
+          {library && library.projects.length > 0 && (
+            <label className="text-xs text-muted">
+              專案
+              <select className="input mt-1" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                <option value="">所有專案</option>
+                {library.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          )}
           {allTags.length > 0 && (
             <div className="flex flex-col gap-2">
               <h3 className="m-0 text-xs font-medium text-muted">標籤</h3>
@@ -152,6 +165,7 @@ export function MeetingsPage() {
               onClick={() => {
                 setSource('all')
                 setTag(null)
+                setProjectId('')
               }}
             >
               清除

@@ -28,6 +28,7 @@ import (
 
 // LiveUC application/live.UseCases 的形狀。
 type LiveUC interface {
+	Assist(context.Context, uuid.UUID, uuid.UUID, domainlive.AssistInput) (string, error)
 	Start(ctx context.Context, userID uuid.UUID, in applive.StartInput) (meeting.Meeting, error)
 	Token(ctx context.Context, userID, meetingID uuid.UUID) (applive.TokenOutput, error)
 	Heartbeat(ctx context.Context, userID, meetingID uuid.UUID, seconds int) (applive.Usage, error)
@@ -44,19 +45,26 @@ type ContextUC interface {
 }
 
 type Handler struct {
+	library      appmc.LibraryUC
 	live         LiveUC
 	contexts     ContextUC
 	prefs        domainuser.PreferenceWriter
 	maxFileBytes int64
 }
 
-func NewHandler(live LiveUC, contexts ContextUC, prefs domainuser.PreferenceWriter, maxFileBytes int64) *Handler {
-	return &Handler{live: live, contexts: contexts, prefs: prefs, maxFileBytes: maxFileBytes}
+func NewHandler(live LiveUC, contexts ContextUC, prefs domainuser.PreferenceWriter, maxFileBytes int64, library appmc.LibraryUC) *Handler {
+	return &Handler{library: library, live: live, contexts: contexts, prefs: prefs, maxFileBytes: maxFileBytes}
 }
 
 // Register 掛載路由（需已通過 Auth + ResolveUser）。
 func (h *Handler) Register(r gin.IRoutes) {
 	r.POST("/meetings/live", h.Start)
+	r.GET("/users/me/library", h.ReadLibrary)
+	r.GET("/users/me/projects/:projectId/history", h.History)
+	r.PUT("/users/me/library", h.SaveLibrary)
+	r.POST("/meetings/:id/assist", h.Assist)
+	r.PATCH("/meetings/:id/project", h.Assign)
+	r.DELETE("/meetings/:id/audio", h.RemoveAudio)
 	r.POST("/meetings/:id/live/token", h.Token)
 	r.POST("/meetings/:id/live/heartbeat", h.Heartbeat)
 	r.POST("/meetings/:id/live/notes", h.Notes)
@@ -71,6 +79,8 @@ func (h *Handler) Register(r gin.IRoutes) {
 // ---- DTO ----
 
 type startRequest struct {
+	Temporary          bool   `json:"temporary"`
+	ProjectID          string `json:"projectId"`
 	Title              string `json:"title"`
 	Scenario           string `json:"scenario"`
 	Language           string `json:"language"`
@@ -179,7 +189,7 @@ func (h *Handler) Start(c *gin.Context) {
 		response.Fail(c, apperr.Wrap(err, errcode.Param, "body"))
 		return
 	}
-	in := applive.StartInput{Title: req.Title, Scenario: req.Scenario, Language: req.Language, ContentType: req.ContentType}
+	in := applive.StartInput{Temporary: req.Temporary, ProjectID: req.ProjectID, Title: req.Title, Scenario: req.Scenario, Language: req.Language, ContentType: req.ContentType}
 	if req.ScheduledMeetingID != "" {
 		id, err := uuid.Parse(req.ScheduledMeetingID)
 		if err != nil {

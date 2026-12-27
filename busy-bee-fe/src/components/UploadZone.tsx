@@ -3,6 +3,7 @@ import { CheckCircle2, Upload } from 'lucide-react'
 
 import type { Language, Meeting, Scenario } from '../services/api/client'
 import { useFileUpload } from '../hooks/useFileUpload'
+import { RecordingProjectSelect } from './RecordingProjectSelect'
 
 export function UploadZone({
   onUploaded,
@@ -13,7 +14,8 @@ export function UploadZone({
   scenario?: Scenario
   language?: Language
 }) {
-  const { state, upload, reset } = useFileUpload({ scenario, language, onUploaded })
+  const [projectId, setProjectId] = useState<string>()
+  const { state, upload, reset } = useFileUpload({ scenario, language, projectId, onUploaded })
   const [dragOver, setDragOver] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -54,7 +56,8 @@ export function UploadZone({
   if (state.phase === 'error') {
     return (
       <div className="flex flex-col items-center gap-3 rounded-xl border border-danger/30 bg-danger/5 px-4 py-5">
-        <p className="m-0 text-sm text-danger">{state.message}</p>
+        <p role="alert" className="m-0 text-sm text-danger">{state.message}</p>
+        <RecordingProjectSelect value={projectId} onChange={setProjectId} />
         <div className="flex gap-2">
           <button type="button" className="btn btn-primary h-9" onClick={() => void upload(state.file)}>
             重試
@@ -79,6 +82,7 @@ export function UploadZone({
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}
     >
+      <RecordingProjectSelect value={projectId} onChange={setProjectId} />
       <p className="m-0 hidden text-sm text-muted sm:block">拖曳音訊檔到這裡，或</p>
       <button type="button" className="btn btn-secondary w-full sm:w-auto" onClick={() => inputRef.current?.click()}>
         <Upload className="size-4" />

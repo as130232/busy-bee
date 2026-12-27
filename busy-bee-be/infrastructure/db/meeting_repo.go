@@ -219,10 +219,15 @@ func toDomainMeeting(ctx context.Context, row sqlcgen.Meeting) domainmeeting.Mee
 		unmarshalJSONB(ctx, row.ID, "liveNotes", row.LiveNotes, liveNotes)
 	}
 	return domainmeeting.Meeting{
+		SuggestedTitle:     row.SuggestedTitle,
+		Temporary:          row.TemporaryLive,
 		ID:                 row.ID,
 		UserID:             row.UserID,
 		Title:              row.Title,
 		AudioGCSPath:       row.AudioGcsPath,
+		ProjectID:          row.ProjectID,
+		AudioExpiresAt:     row.AudioExpiresAt,
+		AudioDeleting:      row.AudioDeleting,
 		SourceURL:          row.SourceUrl,
 		Tags:               row.Tags,
 		Status:             domainmeeting.Status(row.Status),

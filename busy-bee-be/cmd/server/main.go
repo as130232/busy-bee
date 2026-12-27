@@ -113,18 +113,25 @@ func main() {
 	audioFetcher := fetch.New(fetch.WithTempSlots(bigTempSlots))
 	// 會前資料（F-LIVE）：處理管線、AI 校正與即時會議共用
 	contextRepo := db.NewMeetingContextRepo(pool)
+	library := appmc.LibraryUC{Repo: meetingRepo, Contexts: contextRepo, Storage: audioStorage,
+		WithTx: func(ctx context.Context, fn func(appmc.AudioClaim) error) error {
+			return db.WithMeetingTx(ctx, pool, func(r *db.MeetingRepo) error { return fn(r) })
+		},
+	}
+	auto := db.AutoMetadata{Repo: meetingRepo}
 	processUC := appmeeting.NewProcessUC(appmeeting.ProcessDeps{
 		Meetings: meetingRepo, Storage: audioStorage, STT: sttClient,
 		Artifacts: artifactRepo, Summarizer: llmClient, Notifier: hub,
 		Extractor: llmClient, Saver: db.NewProcessRepo(pool),
-		Indexer: indexUC, Fetcher: audioFetcher, Renamer: meetingRepo, TagWriter: meetingRepo,
-		Contexts: contextRepo,
+		Indexer: indexUC, Fetcher: audioFetcher, Renamer: auto, TagWriter: auto,
+		Contexts: library,
 	})
 	taskQueue := queue.NewMemory(256, cfg.Worker.TaskTimeout, queue.DefaultRetryDelays)
 	taskQueue.Start(ctx, 2, processUC.Execute, processUC.MarkFailed) // 外部 API bound，低併發
 
 	sweepCtx, stopSweeper := context.WithCancel(ctx)
 	defer stopSweeper()
+	go worker.RunAudioSweep(sweepCtx, library.SweepAudio)
 	go worker.NewSweeper(meetingRepo, taskQueue).Run(sweepCtx, sweepInterval)
 	go worker.RunIndexBackfill(sweepCtx, chunkRepo, indexUC, indexBackfillInterval)
 
@@ -134,7 +141,7 @@ func main() {
 		Repo: correctionRepo, Meetings: meetingRepo, Storage: audioStorage,
 		Clipper: stt.FFmpegClipper{}, Corrector: llmClient, Summarizer: llmClient,
 		Extractor: llmClient, Items: actionItemRepo, Indexer: indexUC, Notifier: hub,
-		Contexts: contextRepo, Compress: bigTempSlots.GuardTempFile(stt.CompressToTempFile),
+		Contexts: library, Compress: bigTempSlots.GuardTempFile(stt.CompressToTempFile),
 	})
 	correctionQueue := queue.NewMemory(64, cfg.Worker.TaskTimeout, queue.DefaultRetryDelays)
 	correctionQueue.Start(ctx, 1, executeCorrection.Execute, executeCorrection.MarkFailed)
@@ -158,7 +165,7 @@ func main() {
 
 	// 即時會議（Phase 30, F-LIVE）：瀏覽器以短效金鑰直連 Deepgram 串流，後端只負責 Gemini、用量與狀態（ADR-018）
 	liveUC := applive.New(applive.Deps{
-		Meetings: meetingRepo, Repo: meetingRepo, Contexts: contextRepo, Storage: audioStorage,
+		Meetings: meetingRepo, Repo: meetingRepo, Contexts: library, Projects: library, Advisor: llmClient, Storage: audioStorage,
 		Tokens: stt.NewDeepgramGrant(cfg.Deepgram.APIKey), Assistant: llmClient,
 	}, applive.Config{
 		MonthlyMinutesLimit: cfg.Live.MonthlyMinutesLimit, STTModel: cfg.Live.STTModel, Keyterms: cfg.Deepgram.Keywords,
@@ -190,14 +197,14 @@ func main() {
 			List:           appmeeting.NewListUC(meetingRepo),
 			Get:            appmeeting.NewGetUC(meetingRepo),
 			AudioURL:       appmeeting.NewAudioURLUC(meetingRepo, audioStorage),
-			Retry:          appmeeting.NewRetryUC(meetingRepo, taskQueue),
+			Retry:          appmeeting.NewRetryUC(meetingRepo, taskQueue, hub),
 			Schedule:       appmeeting.NewScheduleUC(meetingRepo),
 			Manage:         appmeeting.NewManageUC(meetingRepo, audioStorage),
 			EditSegment:    appmeeting.NewEditSegmentUC(meetingRepo, indexUC),
 			ReplaceText:    appmeeting.NewReplaceTextUC(meetingRepo, actionItemRepo, indexUC),
 			Search:         appsearch.NewSearchUC(meetingRepo, llmClient, chunkRepo, meetingRepo),
 		}),
-		LiveHandler: livehandler.NewHandler(liveUC, contextUC, userRepo, int64(cfg.Live.MaxContextFileBytes)),
+		LiveHandler: livehandler.NewHandler(liveUC, contextUC, userRepo, int64(cfg.Live.MaxContextFileBytes), library),
 		QAHandler:   qahandler.NewHandler(appsearch.NewQAUC(llmClient, chunkRepo, llmClient, meetingRepo)),
 		ActionItemHandler: actionitemhandler.NewHandler(actionitemhandler.HandlerUCs{
 			ListByMeeting: appactionitem.NewListByMeetingUC(meetingRepo, actionItemRepo),
@@ -205,6 +212,7 @@ func main() {
 			Toggle:        appactionitem.NewToggleUC(actionItemRepo),
 			Add:           appactionitem.NewAddUC(meetingRepo, actionItemRepo),
 			Edit:          appactionitem.NewEditUC(actionItemRepo),
+			Reminder:      appactionitem.NewReminderUC(actionItemRepo),
 			Delete:        appactionitem.NewDeleteUC(actionItemRepo),
 		}),
 		PushHandler:     pushHandler,

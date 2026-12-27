@@ -13,6 +13,10 @@ import (
 )
 
 type meetingResponse struct {
+	SuggestedTitle  string     `json:"suggestedTitle,omitempty"`
+	ProjectID       string     `json:"projectId,omitempty"`
+	AudioDeleted    bool       `json:"audioDeleted,omitempty"`
+	AudioExpiresAt  *time.Time `json:"audioExpiresAt,omitempty"`
 	ID              string     `json:"id"`
 	Title           string     `json:"title"`
 	Status          string     `json:"status"`
@@ -45,6 +49,8 @@ type createResponse struct {
 
 func toMeetingResponse(m domainmeeting.Meeting) meetingResponse {
 	return meetingResponse{
+		SuggestedTitle: m.SuggestedTitle,
+		ProjectID:      m.ProjectID, AudioDeleted: m.Status == domainmeeting.StatusCompleted && m.AudioGCSPath == "", AudioExpiresAt: m.AudioExpiresAt,
 		ID:              m.ID.String(),
 		Title:           m.Title,
 		Status:          string(m.Status),
@@ -99,10 +105,11 @@ func toArtifactResponses(list []domainartifact.Artifact) []artifactResponse {
 
 // segmentResponse 分講者逐字稿片段（startMs/endMs 為毫秒）。
 type segmentResponse struct {
-	Speaker string `json:"speaker"`
-	Text    string `json:"text"`
-	StartMs int    `json:"startMs"`
-	EndMs   int    `json:"endMs"`
+	LowConfidence bool   `json:"lowConfidence,omitempty"`
+	Speaker       string `json:"speaker"`
+	Text          string `json:"text"`
+	StartMs       int    `json:"startMs"`
+	EndMs         int    `json:"endMs"`
 	// ManuallyEdited 使用者手動修正過（AI 校正不會覆蓋）。
 	ManuallyEdited bool `json:"manuallyEdited"`
 	// OriginalText AI 校正前的文字；有值即代表此段被 AI 校正修改過。
@@ -185,7 +192,7 @@ func toMeetingDetailResponse(m domainmeeting.Meeting) meetingDetailResponse {
 	for i, s := range m.TranscriptSegments {
 		segments[i] = segmentResponse{
 			Speaker: s.Speaker, Text: s.Text, StartMs: s.StartMs, EndMs: s.EndMs,
-			ManuallyEdited: s.ManuallyEdited, OriginalText: s.OriginalText,
+			LowConfidence: s.MarkedText != "" && !s.ManuallyEdited, ManuallyEdited: s.ManuallyEdited, OriginalText: s.OriginalText,
 		}
 	}
 	names := m.SpeakerNames

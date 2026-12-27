@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
@@ -30,12 +30,17 @@ export function useMeetingDetail(id: string | undefined, correctionRunning = fal
   const [meeting, setMeeting] = useState<MeetingDetail | null>(null)
   const [artifacts, setArtifacts] = useState<Artifact[]>([])
   const [actionItems, setActionItems] = useState<ActionItem[]>([])
+  // error：首次載入失敗（頁面無內容可顯示，整頁錯誤）；notice：已有內容時的操作失敗（可關閉的提示，不蓋掉頁面）
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const loadedRef = useRef(false)
+  const dismissNotice = useCallback(() => setNotice(null), [])
 
   const load = useCallback(async () => {
     if (!id) return
     try {
       const m = await call(getMeeting, id)
+      loadedRef.current = true
       setMeeting(m.meeting)
       // 排程會議尚無文件/行動項，不多打兩支 API
       if (m.meeting.status !== 'scheduled') {
@@ -45,7 +50,8 @@ export function useMeetingDetail(id: string | undefined, correctionRunning = fal
       }
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '載入失敗')
+      // 已有內容時（WS 觸發重載遇到網路抖動等）保留畫面，不換成整頁錯誤
+      if (!loadedRef.current) setError(e instanceof Error ? e.message : '載入失敗')
     }
   }, [id, call])
 
@@ -68,7 +74,7 @@ export function useMeetingDetail(id: string | undefined, correctionRunning = fal
       await call(retryMeeting, id)
       void load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : '重試失敗')
+      setNotice(e instanceof Error ? e.message : '重試失敗')
     }
   }, [id, call, load])
 
@@ -82,7 +88,7 @@ export function useMeetingDetail(id: string | undefined, correctionRunning = fal
       navigate('/meetings')
       return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : '刪除失敗')
+      setNotice(e instanceof Error ? e.message : '刪除失敗')
       return false
     }
   }, [id, call, navigate])
@@ -120,6 +126,8 @@ export function useMeetingDetail(id: string | undefined, correctionRunning = fal
     actionItems,
     setActionItems,
     error,
+    notice,
+    dismissNotice,
     retry,
     remove,
     toggleItem,

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { LogOut, Monitor, Moon, Sun } from 'lucide-react'
 
+import { LibrarySettings } from '../components/LibrarySettings'
 import { LiveMicToggle } from '../components/LiveMicToggle'
 import { NotificationToggle } from '../components/NotificationToggle'
 import { useAuth } from '../hooks/useAuth'
@@ -51,6 +52,10 @@ export function SettingsPage() {
       <Group title="通知與錄音">
         <NotificationToggle />
         <LiveMicToggle />
+      </Group>
+
+      <Group title="專案、詞彙與音檔保存">
+        <LibrarySettings />
       </Group>
 
       <Group title="外觀">

@@ -79,7 +79,7 @@ func testRouter(t *testing.T) *gin.Engine {
 		ListArtifacts:  appmeeting.NewListArtifactsUC(repo, &fakeArtifactRepo{}),
 		List:           appmeeting.NewListUC(repo),
 		Get:            appmeeting.NewGetUC(repo),
-		Retry:          appmeeting.NewRetryUC(repo, q),
+		Retry:          appmeeting.NewRetryUC(repo, q, nil),
 		Manage:         appmeeting.NewManageUC(repo, st),
 		Search:         appsearch.NewSearchUC(repo, &fakeEmbedder{}, &fakeSearchChunks{}, repo),
 	})
