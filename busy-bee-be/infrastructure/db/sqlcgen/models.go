@@ -79,6 +79,7 @@ type Meeting struct {
 	TagsEdited         bool
 	AudioExpiresAt     *time.Time
 	AudioDeleting      bool
+	SummaryPins        []string
 }
 
 type MeetingContext struct {
@@ -106,6 +107,15 @@ type RemovedLiveUsage struct {
 	UserID     uuid.UUID
 	MonthStart time.Time
 	Seconds    int64
+}
+
+type SummaryVersion struct {
+	MeetingID  uuid.UUID
+	UserID     uuid.UUID
+	ArchivedAt time.Time
+	Summary    string
+	Sections   []byte
+	Pins       []string
 }
 
 type TranscriptChunk struct {

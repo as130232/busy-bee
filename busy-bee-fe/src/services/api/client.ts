@@ -545,6 +545,24 @@ export function projectHistory(idToken: string, id: string) {
   return request<HistoryEntry[]>('/api/v1/users/me/projects/' + id + '/history', { method: 'GET' }, idToken)
 }
 
+export type SummaryDocument = components['schemas']['SummaryDocument']
+export type SummaryPrompt = components['schemas']['SummaryPrompt']
+export type SummaryVersion = components['schemas']['SummaryVersion']
+
+export function draftSummary(idToken: string, id: string, input: SummaryPrompt) {
+  return postJSON<SummaryDocument>('/api/v1/meetings/' + id + '/summary/draft', idToken, input, LLM_REQUEST_TIMEOUT_MS)
+}
+
+export function summaryHistory(idToken: string, id: string) {
+  return request<SummaryVersion[]>('/api/v1/meetings/' + id + '/summary/history', { method: 'GET' }, idToken)
+}
+
+export function saveSummary(idToken: string, id: string, input: components['schemas']['SummarySave']) {
+  return request<MeetingDetail>('/api/v1/meetings/' + id + '/summary', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }, idToken)
+}
+
 export type MonthlyUsage = components['schemas']['MonthlyUsage']
 
 export function getMonthlyUsage(idToken: string) {

@@ -299,6 +299,84 @@ paths:
       responses:
         "200": { description: 音檔已刪除 }
         "409": { description: 尚在處理或校正中 }
+  /api/v1/meetings/{id}/summary/draft:
+    post:
+      tags: [meetings]
+      operationId: draftSummary
+      summary: 由已儲存的逐字稿預覽新摘要或局部重寫，不改任何會議資料
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SummaryPrompt" }
+      responses:
+        "200":
+          description: 完成
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SummaryDocument" }
+        "400": { description: 格式錯誤或沒有可用的逐字稿 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 找不到本人的會議 }
+        "409": { description: 內容已更新、尚未完成或校正中 }
+        "413": { description: 逐字稿超過 20 萬字 }
+        "429": { description: 請稍後再試 }
+  /api/v1/meetings/{id}/summary/history:
+    get:
+      tags: [meetings]
+      operationId: summaryHistory
+      summary: 讀取最近 20 個被取代的摘要版本
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: 完成
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/SummaryVersion" } }
+        "400": { description: 格式錯誤或沒有可用的逐字稿 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 找不到本人的會議 }
+        "409": { description: 內容已更新、尚未完成或校正中 }
+  /api/v1/meetings/{id}/summary:
+    put:
+      tags: [meetings]
+      operationId: saveSummary
+      summary: 儲存摘要或套用已預覽的舊版本，保留逐字稿與所有待辦
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SummarySave" }
+      responses:
+        "200":
+          description: 完成
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/MeetingDetail" }
+        "400": { description: 格式錯誤或沒有可用的逐字稿 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: 找不到本人的會議 }
+        "409": { description: 內容已更新、尚未完成或校正中 }
   /api/v1/meetings/{id}/assist:
     post:
       tags: [meetings]
@@ -1640,6 +1718,15 @@ components:
       required: [version, terms, projects, retention]
       properties:
         version: { type: integer, minimum: 0 }
+        templates:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [name, instruction]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 40 }
+              instruction: { type: string, minLength: 1, maxLength: 2000 }
         terms: { type: array, maxItems: 80, items: { $ref: "#/components/schemas/Term" } }
         projects: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/Project" } }
         retention: { type: string, enum: [keep, text, week, month] }
@@ -1753,6 +1840,33 @@ components:
         manuallyEdited: { type: boolean, description: 使用者手動修正過（AI 校正不會覆蓋） }
         originalText: { type: string, description: AI 校正前的文字；有值代表此段被 AI 校正修改過 }
 
+    SummaryDocument:
+      type: object
+      required: [summary, sections, pins]
+      properties:
+        summary: { type: string, maxLength: 4000 }
+        sections: { type: array, maxItems: 40, items: { $ref: "#/components/schemas/SummarySection" } }
+        pins: { type: array, description: 再生成時保留的區塊 type 或 $summary（簡述）, items: { type: string } }
+    SummaryVersion:
+      type: object
+      required: [archivedAt, document]
+      properties:
+        archivedAt: { type: string, format: date-time }
+        document: { $ref: "#/components/schemas/SummaryDocument" }
+    SummaryPrompt:
+      type: object
+      required: [revision, instruction]
+      properties:
+        revision: { type: string, format: date-time }
+        instruction: { type: string, maxLength: 2000 }
+        sectionIndex: { type: integer, minimum: 0, description: 省略表示整份 }
+        pointIndex: { type: integer, minimum: 0, description: 指定段落的單一重點 }
+    SummarySave:
+      type: object
+      required: [revision, document]
+      properties:
+        revision: { type: string, format: date-time }
+        document: { $ref: "#/components/schemas/SummaryDocument" }
     SummaryPoint:
       type: object
       required: [text]
@@ -1778,6 +1892,8 @@ components:
         - type: object
           required: [transcript, transcriptSegments, speakerNames, summarySections, uncertainRatio]
           properties:
+            summaryRevision: { type: string, format: date-time }
+            summaryPins: { type: array, items: { type: string } }
             transcript: { type: string }
             transcriptSegments:
               type: array

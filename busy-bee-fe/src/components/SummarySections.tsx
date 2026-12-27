@@ -12,7 +12,7 @@ function TimeChip({ startMs, onSeek }: { startMs: number; onSeek: (sec: number) 
       type="button"
       onClick={() => onSeek(startMs / 1000)}
       aria-label={`從 ${formatClock(startMs / 1000)} 播放`}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 font-mono text-micro tabular-nums text-accent-fg transition hover:bg-accent/20"
+      className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 font-mono text-xs tabular-nums text-accent-fg transition hover:bg-accent/20"
     >
       <Play className="size-3" />
       {formatClock(startMs / 1000)}
@@ -36,6 +36,7 @@ export function SummarySections({
   speakerNames = {},
   speakerOrder = [],
   aiDividerBeforeType,
+  onSource,
   onSeek,
 }: {
   sections: Section[]
@@ -45,6 +46,7 @@ export function SummarySections({
   speakerNames?: Record<string, string>
   speakerOrder?: string[]
   aiDividerBeforeType?: string
+  onSource?: (ms: number) => void
   // onSeek 有值時，帶 startMs 的重點顯示可點時間戳跳轉音檔（詳情頁注入）。
   onSeek?: (seconds: number) => void
 }) {
@@ -73,6 +75,7 @@ export function SummarySections({
                   point={it}
                   speakerNames={speakerNames}
                   speakerOrder={speakerOrder}
+                  onSource={onSource}
                   onSeek={onSeek}
                 />
               ))}
@@ -87,11 +90,13 @@ export function SummarySections({
 // PointRow 有 heading 渲染成卡片，否則渲染成單行條列；有 startMs + onSeek 時顯示可點時間戳。
 function PointRow({
   point,
+  onSource,
   speakerNames,
   speakerOrder,
   onSeek,
 }: {
   point: Point
+  onSource?: (ms: number) => void
   speakerNames: Record<string, string>
   speakerOrder: string[]
   onSeek?: (seconds: number) => void
@@ -99,23 +104,34 @@ function PointRow({
   // 內文/標題裡的講者代號（如 B）也換成顯示名，與徽章一致跟著改名連動。
   const heading = resolveSpeakerNames(point.heading ?? '', speakerNames)
   const text = resolveSpeakerNames(point.text, speakerNames)
-  const canSeek = onSeek && point.startMs != null
+  const ms = point.startMs
+  const links = ms == null ? null : (
+    <span className="inline-flex shrink-0 flex-wrap items-center gap-1">
+      {onSource && (
+        <button type="button" className="min-h-9 rounded-lg px-2 text-xs font-medium text-accent-fg"
+          aria-label={`查看 ${formatClock(ms / 1000)} 逐字稿原文`} onClick={() => onSource(ms)}>
+          原文{!onSeek && ' ' + formatClock(ms / 1000)}
+        </button>
+      )}
+      {onSeek && <TimeChip startMs={ms} onSeek={onSeek} />}
+    </span>
+  )
 
   if (!point.heading) {
     return (
       <div className="flex items-start gap-2 text-sm leading-6 text-fg">
         <span className="select-none text-muted">•</span>
-        <span className="flex-1">{text}</span>
-        {canSeek && <TimeChip startMs={point.startMs!} onSeek={onSeek} />}
+        <span className="min-w-0 flex-1 wrap-anywhere">{text}</span>
+        {links}
       </div>
     )
   }
   return (
     <div className="rounded-lg border border-border/60 bg-surface/60 px-3 py-2">
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-sm font-semibold text-fg">{heading}</span>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <span className="wrap-anywhere text-sm font-semibold text-fg">{heading}</span>
         <div className="flex shrink-0 items-center gap-1.5">
-          {canSeek && <TimeChip startMs={point.startMs!} onSeek={onSeek} />}
+          {links}
           {point.speaker && (
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${speakerColor(point.speaker, speakerOrder)}`}
@@ -125,7 +141,7 @@ function PointRow({
           )}
         </div>
       </div>
-      {text && <p className="m-0 mt-0.5 text-sm leading-6 text-muted">{text}</p>}
+      {text && <p className="m-0 mt-0.5 wrap-anywhere text-sm leading-6 text-muted">{text}</p>}
     </div>
   )
 }

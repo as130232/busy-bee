@@ -42,6 +42,14 @@ func (r *MeetingRepo) SaveLibrary(ctx context.Context, owner string, l mc.Librar
 	if err != nil {
 		return mc.Library{}, err
 	}
+	// 舊版客戶端省略欄位時保留模板。清空模板須傳 []，版本衝突仍由 SaveLibrary 拒絕。
+	if l.Templates == nil && l.Version > 0 {
+		old, e := r.ReadLibrary(ctx, owner)
+		if e != nil {
+			return mc.Library{}, e
+		}
+		l.Templates = old.Templates
+	}
 	b, err := json.Marshal(l)
 	if err != nil {
 		return mc.Library{}, err

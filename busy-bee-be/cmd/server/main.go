@@ -192,6 +192,11 @@ func main() {
 			appcorrection.NewRevertUC(correctionRepo, indexUC),
 		),
 		MeetingHandler: meetinghandler.NewHandler(meetinghandler.HandlerUCs{
+			Summary: appmeeting.SummaryUC{Repo: meetingRepo, Contexts: library, AI: llmClient,
+				WithTx: func(ctx context.Context, fn func(appmeeting.SummaryTx) error) error {
+					return db.WithMeetingTx(ctx, pool, func(r *db.MeetingRepo) error { return fn(r) })
+				},
+			},
 			Create:         appmeeting.NewCreateUC(meetingRepo, audioStorage),
 			Import:         appmeeting.NewImportUC(meetingRepo, taskQueue),
 			CompleteUpload: appmeeting.NewCompleteUploadUC(meetingRepo, audioStorage, taskQueue),
@@ -203,8 +208,11 @@ func main() {
 			Schedule:       appmeeting.NewScheduleUC(meetingRepo),
 			Manage:         appmeeting.NewManageUC(meetingRepo, audioStorage),
 			EditSegment:    appmeeting.NewEditSegmentUC(meetingRepo, indexUC),
-			ReplaceText:    appmeeting.NewReplaceTextUC(meetingRepo, actionItemRepo, indexUC),
-			Search:         appsearch.NewSearchUC(meetingRepo, llmClient, chunkRepo, meetingRepo),
+			ReplaceText: appmeeting.NewReplaceTextUC(meetingRepo, actionItemRepo, indexUC,
+				func(ctx context.Context, fn func(appmeeting.ReplaceTx) error) error {
+					return db.WithMeetingTx(ctx, pool, func(r *db.MeetingRepo) error { return fn(r) })
+				}),
+			Search: appsearch.NewSearchUC(meetingRepo, llmClient, chunkRepo, meetingRepo),
 		}),
 		LiveHandler: livehandler.NewHandler(liveUC, contextUC, userRepo, int64(cfg.Live.MaxContextFileBytes), library),
 		QAHandler:   qahandler.NewHandler(appsearch.NewQAUC(llmClient, chunkRepo, llmClient, meetingRepo)),

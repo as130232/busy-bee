@@ -19,11 +19,17 @@ type Project struct {
 	Terms      []Term `json:"terms"`
 }
 
+type SummaryTemplate struct {
+	Name        string `json:"name"`
+	Instruction string `json:"instruction"`
+}
+
 type Library struct {
-	Version   int       `json:"version"`
-	Terms     []Term    `json:"terms"`
-	Projects  []Project `json:"projects"`
-	Retention string    `json:"retention"`
+	Templates []SummaryTemplate `json:"templates,omitempty"`
+	Version   int               `json:"version"`
+	Terms     []Term            `json:"terms"`
+	Projects  []Project         `json:"projects"`
+	Retention string            `json:"retention"`
 }
 
 var ErrLibraryChanged = errors.New("library has changed")
@@ -61,6 +67,20 @@ func validTerms(terms []Term) bool {
 }
 
 func (l *Library) Normalize() bool {
+	if len(l.Templates) > 20 {
+		return false
+	}
+	names := map[string]bool{}
+	for i, t := range l.Templates {
+		t.Name = strings.TrimSpace(t.Name)
+		t.Instruction = strings.TrimSpace(t.Instruction)
+		key := strings.ToLower(t.Name)
+		if t.Name == "" || t.Instruction == "" || names[key] || utf8.RuneCountInString(t.Name) > 40 || utf8.RuneCountInString(t.Instruction) > 2000 || strings.ContainsAny(t.Name, "\r\n\x00") || strings.ContainsRune(t.Instruction, 0) {
+			return false
+		}
+		names[key] = true
+		l.Templates[i] = t
+	}
 	switch l.Retention {
 	case "keep", "week", "month", "text":
 	default:

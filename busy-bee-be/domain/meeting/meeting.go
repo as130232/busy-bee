@@ -177,6 +177,7 @@ type Meeting struct {
 	Summary string
 	// SummarySections 依情境產生的結構化摘要區塊；未處理則為空。
 	SummarySections []SummarySection
+	SummaryPins     []string
 	// TranscriptSegments 分講者逐字稿；供應商支援 diarization 時填入，否則為空。
 	TranscriptSegments []TranscriptSegment
 	// SpeakerNames 講者代號 → 使用者自訂顯示名（如 {"A":"Ben"}）；限本場會議內。

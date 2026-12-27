@@ -168,6 +168,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meetings/{id}/summary/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 由已儲存的逐字稿預覽新摘要或局部重寫，不改任何會議資料 */
+        post: operations["draftSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/summary/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讀取最近 20 個被取代的摘要版本 */
+        get: operations["summaryHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 儲存摘要或套用已預覽的舊版本，保留逐字稿與所有待辦 */
+        put: operations["saveSummary"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meetings/{id}/assist": {
         parameters: {
             query?: never;
@@ -704,6 +755,10 @@ export interface components {
         };
         Library: {
             version: number;
+            templates?: {
+                name: string;
+                instruction: string;
+            }[];
             terms: components["schemas"]["Term"][];
             projects: components["schemas"]["Project"][];
             /** @enum {string} */
@@ -830,6 +885,31 @@ export interface components {
             /** @description AI 校正前的文字；有值代表此段被 AI 校正修改過 */
             originalText?: string;
         };
+        SummaryDocument: {
+            summary: string;
+            sections: components["schemas"]["SummarySection"][];
+            /** @description 再生成時保留的區塊 type 或 $summary（簡述） */
+            pins: string[];
+        };
+        SummaryVersion: {
+            /** Format: date-time */
+            archivedAt: string;
+            document: components["schemas"]["SummaryDocument"];
+        };
+        SummaryPrompt: {
+            /** Format: date-time */
+            revision: string;
+            instruction: string;
+            /** @description 省略表示整份 */
+            sectionIndex?: number;
+            /** @description 指定段落的單一重點 */
+            pointIndex?: number;
+        };
+        SummarySave: {
+            /** Format: date-time */
+            revision: string;
+            document: components["schemas"]["SummaryDocument"];
+        };
         SummaryPoint: {
             /** @description 重點內容（純條列即內容，卡片則為說明） */
             text: string;
@@ -848,6 +928,9 @@ export interface components {
             items: components["schemas"]["SummaryPoint"][];
         };
         MeetingDetail: components["schemas"]["Meeting"] & {
+            /** Format: date-time */
+            summaryRevision?: string;
+            summaryPins?: string[];
             transcript: string;
             transcriptSegments: components["schemas"]["TranscriptSegment"][];
             /** @description 講者代號→顯示名，如 {"A":"Ben"} */
@@ -1339,6 +1422,166 @@ export interface operations {
                 content?: never;
             };
             /** @description 尚在處理或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    draftSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryPrompt"];
+            };
+        };
+        responses: {
+            /** @description 完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["SummaryDocument"];
+                    };
+                };
+            };
+            /** @description 格式錯誤或沒有可用的逐字稿 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description 找不到本人的會議 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 內容已更新、尚未完成或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 逐字稿超過 20 萬字 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 請稍後再試 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    summaryHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["SummaryVersion"][];
+                    };
+                };
+            };
+            /** @description 格式錯誤或沒有可用的逐字稿 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description 找不到本人的會議 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 內容已更新、尚未完成或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    saveSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummarySave"];
+            };
+        };
+        responses: {
+            /** @description 完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["MeetingDetail"];
+                    };
+                };
+            };
+            /** @description 格式錯誤或沒有可用的逐字稿 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description 找不到本人的會議 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 內容已更新、尚未完成或校正中 */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -20,7 +20,8 @@ vi.mock('./LiveUnfinishedDetail', () => ({ LiveUnfinishedDetail: () => null }))
 function page(time: string, audioDeleted = false) {
   const meeting = {
     id: 'm', status: 'completed', title: '決策會議', scenario: 'meeting', durationSeconds: 60, audioDeleted,
-    summary: '討論排程', summarySections: [], speakerNames: {},
+    summary: '討論排程', summaryRevision: '2026-12-27T10:00:00Z', speakerNames: {},
+    summarySections: [{ type: 'topics', title: '重點', items: [{ text: '本週驗收', startMs: 1000 }] }],
     transcriptSegments: [
       { speaker: 'A', startMs: 0, endMs: 1000, text: '前言' },
       { speaker: 'B', startMs: 1000, endMs: 2000, text: '主題' },
@@ -48,6 +49,14 @@ describe('會議回顧導覽', () => {
     audio.currentTime = 10
     fireEvent.loadedMetadata(audio)
     expect(audio.currentTime).toBe(10)
+  })
+
+  it('無音檔仍可從摘要查看原文並定位逐字稿', async () => {
+    const { container } = page('-1', true)
+    expect(screen.getByRole('button', { name: /編輯摘要/ })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: /查看 .*逐字稿原文/ }))
+    expect(container.querySelector('[data-target]')).toHaveTextContent('主題')
+    expect(container.querySelector('audio')).toBeNull()
   })
 
   it('無效時間不切走預設摘要', () => {

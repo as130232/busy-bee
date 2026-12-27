@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -25,12 +26,11 @@ func (r *replaceRepo) UpdateTranscriptSegments(_ context.Context, _, _ uuid.UUID
 	r.m.TranscriptSegments, r.m.Transcript = segs, t
 	return r.m, nil
 }
-func (r *replaceRepo) SaveSummary(_ context.Context, _, _ uuid.UUID, s string) (domainmeeting.Meeting, error) {
-	r.m.Summary = s
-	return r.m, nil
+func (r *replaceRepo) LockSummary(context.Context, uuid.UUID, uuid.UUID) (time.Time, error) {
+	return r.m.UpdatedAt, nil
 }
-func (r *replaceRepo) SaveSummarySections(_ context.Context, _, _ uuid.UUID, s []domainmeeting.SummarySection) (domainmeeting.Meeting, error) {
-	r.m.SummarySections = s
+func (r *replaceRepo) ReplaceSummary(_ context.Context, _, _ uuid.UUID, _ time.Time, d domainmeeting.SummaryDocument) (domainmeeting.Meeting, error) {
+	r.m.Summary, r.m.SummarySections, r.m.SummaryPins = d.Summary, d.Sections, d.Pins
 	return r.m, nil
 }
 
@@ -45,7 +45,7 @@ func (replaceItems) UpdateDescription(_ context.Context, id, _ uuid.UUID, d stri
 
 func replaceRouter(repo *replaceRepo) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	h := NewHandler(HandlerUCs{ReplaceText: appmeeting.NewReplaceTextUC(repo, replaceItems{}, nil)})
+	h := NewHandler(HandlerUCs{ReplaceText: appmeeting.NewReplaceTextUC(repo, replaceItems{}, nil, func(_ context.Context, fn func(appmeeting.ReplaceTx) error) error { return fn(repo) })})
 	e := gin.New()
 	e.POST("/meetings/:id/transcript/replace", withTestUserID(), h.ReplaceText)
 	return e

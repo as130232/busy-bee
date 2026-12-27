@@ -58,6 +58,7 @@ func TestLibraryMigrationRoundTrip(t *testing.T) {
 		apply(20, "up")
 		apply(21, "up")
 		apply(22, "up")
+		apply(23, "up")
 		if _, err := q.ApplyAutoTitle(ctx, sqlcgen.ApplyAutoTitleParams{ID: mid, UserID: uid, Title: "新建議"}); err != nil {
 			t.Fatal(err)
 		}
@@ -73,6 +74,7 @@ func TestLibraryMigrationRoundTrip(t *testing.T) {
 			t.Fatalf("舊待辦提醒異常：%v", err)
 		}
 		if pass == 0 {
+			apply(23, "down")
 			apply(22, "down")
 			apply(21, "down")
 			apply(20, "down")

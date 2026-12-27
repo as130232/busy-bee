@@ -42,3 +42,17 @@ func TestInvalidLibrary(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryTemplatesValidationAndIsolation(t *testing.T) {
+	l := validLibrary()
+	l.Templates = []SummaryTemplate{{Name: " Plan ", Instruction: " 不得當成背景 "}}
+	if !l.Normalize() || l.Templates[0].Name != "Plan" || strings.Contains(PromptBlock(l.Backgrounds("one")), "不得當成背景") {
+		t.Fatal(l)
+	}
+	for _, extra := range []SummaryTemplate{{Name: "PLAN", Instruction: "重複"}, {Name: "太長", Instruction: strings.Repeat("字", 2001)}, {Name: "空白", Instruction: " "}} {
+		l.Templates = append(l.Templates[:1], extra)
+		if l.Normalize() {
+			t.Fatal("invalid template accepted")
+		}
+	}
+}

@@ -19,6 +19,7 @@ import { parseTimeMs } from '../components/review/transcript'
 import { Sheet } from '../components/Sheet'
 import { StatusBadge } from '../components/StatusBadge'
 import { CorrectionPanel } from '../components/CorrectionPanel'
+import { SummaryEditor } from '../components/summary/SummaryEditor'
 import { SummarySections } from '../components/SummarySections'
 import { TagEditor } from '../components/TagEditor'
 import { TranscriptEditor } from '../components/TranscriptEditor'
@@ -96,6 +97,7 @@ function MeetingDetailView({ id, userId, timeMs }: { id: string, userId: string,
     removeItem,
   } = useMeetingDetail(id, correctionRunning)
   const [tab, setTab] = useState<Tab>(timeMs === null ? 'summary' : 'transcript')
+  const [sourceMs, setSourceMs] = useState(timeMs)
   const [confirmDelete, setConfirmDelete] = useState(false)
   // 「⋯」選單與其子視窗：低頻動作（AI 校正、會前資料、刪除）收進這裡，讓內文更早出現。
   const [menu, setMenu] = useState<null | 'actions' | 'contexts' | 'audio'>(null)
@@ -300,6 +302,10 @@ function MeetingDetailView({ id, userId, timeMs }: { id: string, userId: string,
           onSeek={meeting.audioDeleted ? undefined : seekAudio}
         />
       )}
+      {meeting.status === 'completed' && (
+        <SummaryEditor meeting={meeting} visible={tab === 'summary'} correctionRunning={correctionRunning}
+          onSaved={setMeeting} onReload={() => void reload()} />
+      )}
       <article key={tab} hidden={tab === 'analysis' && meeting.status === 'completed'} className="animate-fade-in rounded-xl border border-border bg-surface px-5 py-4">
         {tab === 'summary' ? (
           hasSummary ? (
@@ -316,6 +322,7 @@ function MeetingDetailView({ id, userId, timeMs }: { id: string, userId: string,
                 speakerNames={meeting.speakerNames ?? {}}
                 speakerOrder={speakerOrder}
                 aiDividerBeforeType={meeting.scenario === 'idea' ? 'expansion' : undefined}
+                onSource={(ms) => { setSourceMs(ms); setTab('transcript') }}
                 onSeek={meeting.audioDeleted ? undefined : seekAudio}
               />
             </div>
@@ -350,7 +357,7 @@ function MeetingDetailView({ id, userId, timeMs }: { id: string, userId: string,
           <TranscriptEditor
             meeting={meeting}
             userId={userId}
-            timeMs={timeMs}
+            timeMs={sourceMs}
             onUpdated={setMeeting}
             onReplaced={() => void reload()}
             onSeek={meeting.audioDeleted ? undefined : seekAudio}

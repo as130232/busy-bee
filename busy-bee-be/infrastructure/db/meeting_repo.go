@@ -237,6 +237,7 @@ func toDomainMeeting(ctx context.Context, row sqlcgen.Meeting) domainmeeting.Mee
 		Transcript:         row.Transcript,
 		Summary:            row.Summary,
 		SummarySections:    sections,
+		SummaryPins:        row.SummaryPins,
 		TranscriptSegments: segments,
 		SpeakerNames:       speakerNames,
 		DurationSeconds:    int(row.DurationSeconds),

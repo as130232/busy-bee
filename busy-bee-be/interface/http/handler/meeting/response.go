@@ -49,8 +49,10 @@ type createResponse struct {
 
 func toMeetingResponse(m domainmeeting.Meeting) meetingResponse {
 	return meetingResponse{
-		SuggestedTitle: m.SuggestedTitle,
-		ProjectID:      m.ProjectID, AudioDeleted: m.Status == domainmeeting.StatusCompleted && !m.AudioAvailable(time.Now()), AudioExpiresAt: m.AudioExpiresAt,
+		SuggestedTitle:  m.SuggestedTitle,
+		ProjectID:       m.ProjectID,
+		AudioDeleted:    m.Status == domainmeeting.StatusCompleted && !m.AudioAvailable(time.Now()),
+		AudioExpiresAt:  m.AudioExpiresAt,
 		ID:              m.ID.String(),
 		Title:           m.Title,
 		Status:          string(m.Status),
@@ -118,6 +120,7 @@ type segmentResponse struct {
 
 // summaryPointResponse 區塊內一個重點：text 必填，heading/speaker 有值才附。
 type summaryPointResponse struct {
+	StartMs *int   `json:"startMs,omitempty"`
 	Text    string `json:"text"`
 	Heading string `json:"heading,omitempty"`
 	Speaker string `json:"speaker,omitempty"`
@@ -132,6 +135,8 @@ type summarySectionResponse struct {
 
 // meetingDetailResponse 詳情含 transcript 與分講者片段；列表不含（省流量）。
 type meetingDetailResponse struct {
+	SummaryRevision time.Time `json:"summaryRevision"`
+	SummaryPins     []string  `json:"summaryPins"`
 	meetingResponse
 	Transcript string `json:"transcript"`
 	// TranscriptSegments 分講者片段；供應商未分講者時為空陣列。
@@ -199,11 +204,20 @@ func toMeetingDetailResponse(m domainmeeting.Meeting) meetingDetailResponse {
 	if names == nil {
 		names = map[string]string{}
 	}
+	starts := make(map[int]bool, len(m.TranscriptSegments))
+	for _, s := range m.TranscriptSegments {
+		if s.StartMs >= 0 {
+			starts[s.StartMs] = true
+		}
+	}
 	sections := make([]summarySectionResponse, len(m.SummarySections))
 	for i, s := range m.SummarySections {
 		items := make([]summaryPointResponse, len(s.Items))
 		for j, p := range s.Items {
 			items[j] = summaryPointResponse{Text: p.Text, Heading: p.Heading, Speaker: p.Speaker}
+			if p.StartMs != nil && starts[*p.StartMs] {
+				items[j].StartMs = p.StartMs
+			}
 		}
 		sections[i] = summarySectionResponse{Type: s.Type, Title: s.Title, Items: items}
 	}
@@ -213,6 +227,8 @@ func toMeetingDetailResponse(m domainmeeting.Meeting) meetingDetailResponse {
 		TranscriptSegments: segments,
 		SpeakerNames:       names,
 		SummarySections:    sections,
+		SummaryRevision:    m.UpdatedAt,
+		SummaryPins:        tagsOrEmpty(m.SummaryPins),
 		UncertainRatio:     domainmeeting.UncertainRatio(m.TranscriptSegments),
 		LiveNotes:          toLiveNotesResponse(m.LiveNotes),
 	}

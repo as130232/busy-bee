@@ -112,9 +112,10 @@ func (uc *ExecuteUC) Execute(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
+	preserved := m.PreserveSummary(meeting.SummaryDocument{Summary: summary, Sections: sum.Sections})
 	if err := uc.d.Repo.ApplyResult(ctx, c, correction.Result{
 		Patches:         all,
-		SummarySections: sum.Sections, Summary: summary,
+		SummarySections: preserved.Sections, Summary: preserved.Summary,
 		DeleteItemIDs: plan.DeleteIDs, InsertItems: plan.Insert, InsertSortFrom: plan.InsertSortFrom,
 	}); err != nil {
 		return fmt.Errorf("correction apply: %w", err)
