@@ -1,6 +1,10 @@
 -- name: ReadLibrary :one
 SELECT version, content FROM user_libraries WHERE user_id = $1;
 
+-- name: LockLibrary :exec
+-- 等待並行的 FOR SHARE 指派完成，下一個 statement 才能看見剛提交的會議關聯。
+SELECT user_id FROM user_libraries WHERE user_id = $1 FOR UPDATE;
+
 -- name: SaveLibrary :one
 WITH saved AS (
 INSERT INTO user_libraries (user_id, version, content)
@@ -21,7 +25,12 @@ RETURNING user_id, content, version
 SELECT version FROM saved;
 
 -- name: SetMeetingProject :execrows
-UPDATE meetings SET project_id = $3, updated_at = now() WHERE id = $1 AND user_id = $2;
+UPDATE meetings SET project_id = $3, updated_at = now() WHERE meetings.id = $1 AND meetings.user_id = $2
+AND ($3::text = '' OR EXISTS (
+    SELECT 1 FROM user_libraries l WHERE l.user_id = $2
+    AND l.content->'projects' @> jsonb_build_array(jsonb_build_object('id', $3::text))
+    FOR SHARE
+));
 
 -- name: GetMeetingProject :one
 SELECT project_id FROM meetings WHERE id = $1 AND user_id = $2;
@@ -42,12 +51,14 @@ WHERE id = $1 AND user_id = $2 AND NOT tags_edited AND cardinality(tags) = 0;
 -- 排程掃描只讀識別欄位，執行刪除前再次驗證 owner 與狀態。
 SELECT m.id, m.user_id FROM meetings m JOIN users u ON u.id = m.user_id
 WHERE m.status = 'completed' AND m.audio_expires_at <= now() AND m.audio_gcs_path <> ''
+AND (NOT m.audio_deleting OR m.audio_expires_at <= now() - interval '1 minute')
 AND NOT EXISTS (SELECT 1 FROM transcript_corrections c WHERE c.meeting_id=m.id AND c.user_id=m.user_id AND c.status IN ('queued', 'running'))
 ORDER BY m.audio_expires_at LIMIT 50;
 
 -- name: ClaimAudioRemoval :one
 UPDATE meetings m SET audio_deleting = true, audio_expires_at = now()
 WHERE m.id = $1 AND m.user_id = $2 AND m.status = 'completed' AND m.audio_gcs_path <> ''
+AND (NOT m.audio_deleting OR m.audio_expires_at <= now() - interval '1 minute')
 AND NOT EXISTS (SELECT 1 FROM transcript_corrections c WHERE c.meeting_id=m.id AND c.user_id=m.user_id AND c.status IN ('queued', 'running'))
 RETURNING audio_gcs_path;
 

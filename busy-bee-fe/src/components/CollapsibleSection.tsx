@@ -21,12 +21,12 @@ export function CollapsibleSection({
   const [open, setOpen] = useState(defaultOpen)
 
   return (
-    <section className="animate-fade-in-up rounded-xl border border-border bg-surface p-4">
+    <section className="animate-fade-in-up rounded-xl border border-border bg-surface p-4 wrap-anywhere">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 text-sm font-semibold"
+        className="flex min-h-11 w-full items-center gap-2 text-sm font-semibold"
       >
         {icon}
         {title}

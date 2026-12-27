@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -36,13 +37,10 @@ func (uc *StartUC) Execute(ctx context.Context, userID, meetingID uuid.UUID, g c
 		}
 		return correction.State{}, apperr.Wrap(err, errcode.Internal)
 	}
-	if m.Status != meeting.StatusCompleted || m.AudioDeleting || m.AudioGCSPath == "" || len(m.TranscriptSegments) == 0 {
+	if m.Status != meeting.StatusCompleted || !m.AudioAvailable(time.Now()) || len(m.TranscriptSegments) == 0 {
 		return correction.State{}, apperr.New(errcode.CorrectionNotAllowed)
 	}
-	c, err := uc.repo.CreateWithSnapshot(ctx, m.ID, userID, correction.Snapshot{
-		Segments: m.TranscriptSegments, Transcript: m.Transcript,
-		SummarySections: m.SummarySections, Summary: m.Summary,
-	}, g)
+	c, err := uc.repo.CreateWithSnapshot(ctx, m.ID, userID, g)
 	switch {
 	case errors.Is(err, correction.ErrAudioUnavailable):
 		return correction.State{}, apperr.New(errcode.CorrectionNotAllowed)

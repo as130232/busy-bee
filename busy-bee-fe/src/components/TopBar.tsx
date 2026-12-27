@@ -58,7 +58,7 @@ export function TopBar() {
           to="/settings"
           onClick={guardNavigation}
           aria-label="設定"
-          className="ml-auto flex size-9 items-center justify-center rounded-full ring-1 ring-border transition hover:ring-accent/50 active:scale-95"
+          className="ml-auto flex size-11 items-center justify-center rounded-full ring-1 ring-border transition hover:ring-accent/50 active:scale-95"
         >
           <Avatar user={user} />
         </Link>

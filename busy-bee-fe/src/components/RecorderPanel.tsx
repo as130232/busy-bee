@@ -138,8 +138,8 @@ function RecorderSession({
         <p role="alert" className="m-0 max-w-xs text-center text-sm text-warning">{rec.backupWarning}</p>
       )}
       {interrupted && (
-        <p className="m-0 max-w-xs text-center text-sm text-warning">
-          錄音因裝置休眠而中斷，可直接結束並上傳已錄部分。
+        <p role="alert" className="m-0 max-w-xs text-center text-sm text-warning">
+          錄音已中斷，可直接結束並上傳已錄部分。
         </p>
       )}
       {!interrupted && rec.warning && (

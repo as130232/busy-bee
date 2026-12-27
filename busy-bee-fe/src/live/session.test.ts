@@ -49,6 +49,9 @@ function setup(over: Partial<SessionDeps> = {}) {
   const audio = { peak: 0.1 }
   const recorder = {
     mimeType: 'audio/webm;codecs=opus',
+    interrupted: vi.fn(() => false),
+    flush: vi.fn(),
+    resume: vi.fn(),
     stop: vi.fn(async () => onChunk?.(new Blob(['tail']))),
     peak: vi.fn(() => audio.peak),
     streamPeak: vi.fn((s: MediaStream) => s.id === 'mic' ? 0.2 : 0.7),
@@ -106,7 +109,7 @@ function setup(over: Partial<SessionDeps> = {}) {
     ...over,
   }
   const session = new LiveSession(deps)
-  return { session, api, store, upload, transcribers, pcmStreams, source, recorder, audio, chunks, ended: () => endedCb?.(), micEnded: () => micEndedCb?.(), newMic, assist, startRecorder }
+  return { session, api, store, upload, transcribers, pcmStreams, source, recorder, audio, chunks, ended: () => endedCb?.(), micEnded: () => micEndedCb?.(), newMic, assist, startRecorder, emit: (data: string) => onChunk?.(new Blob([data])) }
 }
 
 const startInput = { title: '週會', scenario: 'meeting' as const, language: 'zh-TW' as const, micTranscription: false, contexts: [] }
@@ -119,8 +122,11 @@ afterEach(() => vi.useRealTimers())
 
 describe('LiveSession', () => {
   it('即時輔助模式不建立錄音或本機備份，結束時只刪除會議，失敗可重試', async () => {
-    const { session, startRecorder, store, api, upload, transcribers } = setup()
+    const { session, startRecorder, store, api, upload, transcribers, recorder } = setup()
     await session.start({ ...startInput, temporary: true })
+    session.flushAudio()
+    session.resumeAudio()
+    expect(recorder.flush).not.toHaveBeenCalled()
     expect(api.startLiveMeeting).toHaveBeenCalledWith('id', expect.objectContaining({ temporary: true }))
     expect(startRecorder).toHaveBeenCalledWith(expect.any(Array), null)
     transcribers[0].opts.onFinal('內容')
@@ -325,6 +331,83 @@ describe('LiveSession', () => {
     expect(api.finishLive).toHaveBeenCalledTimes(2)
     expect(session.getState().phase).toBe('done')
     expect(store.remove).toHaveBeenCalledWith('m1')
+  })
+
+  it('慢速備份仍照錄音順序寫入，等待最後一段寫完才刪除', async () => {
+    const { session, store, emit, upload } = setup()
+    let ready!: () => void
+    store.begin.mockReturnValueOnce(new Promise<void>((resolve) => { ready = resolve }))
+    let finishFirst!: () => void
+    store.appendChunk.mockReturnValueOnce(new Promise<void>((resolve) => { finishFirst = resolve }))
+    await session.start(startInput)
+    emit('middle')
+    const finish = session.finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.appendChunk).not.toHaveBeenCalled()
+    ready()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.appendChunk).toHaveBeenCalledTimes(1)
+    expect(store.remove).not.toHaveBeenCalled()
+    finishFirst()
+    await finish
+    const stored = new Blob(store.appendChunk.mock.calls.map(([, blob]) => blob))
+    expect(await stored.text()).toBe('headmiddletail')
+    expect(await upload.mock.calls[0][2].text()).toBe('headmiddletail')
+    expect(store.remove).toHaveBeenCalledOnce()
+  })
+
+  it('系統未送出任何音訊時不上傳空檔，也不刪除已有的筆記備份', async () => {
+    const { session, recorder, store, api, upload } = setup({ startRecorder: () => recorder })
+    await session.start(startInput)
+    await session.finish()
+    expect(session.getState()).toMatchObject({ phase: 'error', recordingEmpty: true })
+    await session.retryUpload()
+    expect(api.finishLive).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+    expect(store.remove).not.toHaveBeenCalled()
+  })
+
+  it('備份尚未建立便遇到上傳失敗時，不提示錄音已安全儲存', async () => {
+    const { session, store, upload } = setup()
+    let ready!: () => void
+    store.begin.mockReturnValueOnce(new Promise<void>((resolve) => { ready = resolve }))
+    upload.mockRejectedValueOnce(new Error('offline'))
+    await session.start(startInput)
+    session.mark()
+    expect(store.saveNotes).not.toHaveBeenCalled()
+    await session.finish()
+    expect(session.getState()).toMatchObject({ phase: 'error', backupFailed: true })
+    ready()
+    await session.retryUpload()
+    expect(store.saveNotes).toHaveBeenCalledOnce()
+    expect(session.getState().phase).toBe('done')
+  })
+
+  it('寫入中斷時不拼接不連續的錄音，記憶體仍保有完整上傳檔案', async () => {
+    const { session, store, emit, chunks, upload } = setup()
+    await session.start(startInput)
+    await vi.advanceTimersByTimeAsync(0)
+    store.appendChunk.mockRejectedValueOnce(new Error('quota'))
+    emit('middle')
+    emit('after')
+    await session.finish()
+    expect(await new Blob(chunks).text()).toBe('head')
+    expect(session.getState().backupFailed).toBe(true)
+    expect(await upload.mock.calls[0][2].text()).toBe('headmiddleaftertail')
+  })
+
+  it('回前景重啟音訊並檢查混音器及麥克風是否被系統停止', async () => {
+    const { session, recorder, source } = setup()
+    await session.start({ ...startInput, mode: 'mic' })
+    session.flushAudio()
+    expect(recorder.flush).toHaveBeenCalledOnce()
+    recorder.interrupted.mockReturnValue(true)
+    Object.assign(source.local, { getAudioTracks: () => [{ readyState: 'ended' }] })
+    session.resumeAudio()
+    expect(recorder.resume).toHaveBeenCalledOnce()
+    expect(session.getState()).toMatchObject({ recordingInterrupted: true, micEnded: true })
+    await session.finish()
+    expect(session.getState().phase).toBe('done')
   })
 
   it('本機備份失敗不中斷錄音，只標記警告', async () => {

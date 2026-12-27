@@ -89,8 +89,18 @@ WHERE status = 'scheduled'
 ORDER BY scheduled_at
 LIMIT 50;
 
--- name: MarkMeetingReminded :exec
-UPDATE meetings SET reminded_at = now(), updated_at = now() WHERE id = $1;
+-- name: ClaimMeetingReminder :one
+UPDATE meetings SET reminded_at = now(), updated_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'scheduled' AND reminded_at IS NULL
+  AND scheduled_at = $3 AND remind_before_min = $4 AND title = $5
+  AND scheduled_at - make_interval(mins => remind_before_min) <= now()
+  AND scheduled_at > now() - interval '1 hour'
+RETURNING reminded_at;
+
+-- name: ReleaseMeetingReminder :exec
+UPDATE meetings SET reminded_at = NULL, updated_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'scheduled' AND reminded_at = $3
+  AND live_started_at IS NULL;
 
 -- name: ListUnfinishedMeetingIDs :many
 SELECT id FROM meetings
@@ -130,14 +140,26 @@ SELECT audio_gcs_path FROM removed;
 -- name: CreateLiveMeeting :one
 -- 即時會議（F-LIVE）：建立即為 live，音檔路徑先決定（結束後直傳 GCS）。
 INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, live_started_at, project_id, temporary_live)
-VALUES ($1, $2, $3, 'live', $4, $5, now(), $6, $7)
+SELECT sqlc.arg(user_id)::uuid, sqlc.arg(title)::text, sqlc.arg(audio_gcs_path)::text, 'live',
+       sqlc.arg(scenario)::text, sqlc.arg(language)::text, now(), sqlc.arg(project_id)::text, sqlc.arg(temporary_live)::boolean
+WHERE sqlc.arg(project_id)::text = '' OR EXISTS (
+    SELECT 1 FROM user_libraries l WHERE l.user_id = sqlc.arg(user_id)::uuid
+    AND l.content->'projects' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg(project_id)::text))
+    FOR SHARE
+)
 RETURNING *;
 
 -- name: StartLiveFromScheduled :one
 -- 從排程開始即時會議：補音檔路徑、標記已提醒（避免結束回到 scheduled 後又被提醒）。
 UPDATE meetings
 SET status = 'live', audio_gcs_path = $3, project_id = COALESCE(NULLIF(sqlc.arg(project_id)::text, ''), project_id), live_started_at = now(), reminded_at = COALESCE(reminded_at, now()), updated_at = now()
-WHERE id = $1 AND user_id = $2 AND status = 'scheduled'
+WHERE meetings.id = $1 AND meetings.user_id = $2 AND status = 'scheduled'
+AND audio_gcs_path = '' AND live_started_at IS NULL AND scheduled_at IS NOT NULL
+AND (sqlc.arg(project_id)::text = '' OR EXISTS (
+    SELECT 1 FROM user_libraries l WHERE l.user_id = $2
+    AND l.content->'projects' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg(project_id)::text))
+    FOR SHARE
+))
 RETURNING *;
 
 -- name: AddMeetingLiveSeconds :one
@@ -156,5 +178,5 @@ WHERE meetings.user_id = $1 AND live_started_at >= sqlc.arg(since);
 -- 結束即時會議：存會議中筆記，回到 scheduled（待上傳音訊），之後走既有 complete-upload。
 UPDATE meetings
 SET live_notes = $3, status = 'scheduled', updated_at = now()
-WHERE id = $1 AND user_id = $2 AND status = 'live'
+WHERE id = $1 AND user_id = $2 AND status = 'live' AND NOT temporary_live
 RETURNING *;

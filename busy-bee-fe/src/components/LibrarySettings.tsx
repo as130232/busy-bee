@@ -16,14 +16,14 @@ function Terms({ terms, onChange }: { terms: Term[]; onChange: (terms: Term[]) =
       <div className="flex flex-wrap gap-2">
         {terms.map((t) => (
           <span key={t.word} className="inline-flex max-w-full items-center gap-1 rounded-xl bg-bg px-2 text-sm">
-            <button type="button" className="min-w-0 py-2 break-words" onClick={() => { setWord(t.word); setAlias(t.alias) }}>
+            <button type="button" className="min-h-11 min-w-0 py-2 wrap-anywhere" onClick={() => { setWord(t.word); setAlias(t.alias) }}>
               {t.word}{t.alias ? ' ← ' + t.alias : ''}
             </button>
-            <button type="button" aria-label={'移除 ' + t.word} className="p-2 text-muted" onClick={() => onChange(terms.filter((item) => item !== t))}><X size={14} /></button>
+            <button type="button" aria-label={'移除 ' + t.word} className="grid size-11 shrink-0 place-items-center text-muted" onClick={() => onChange(terms.filter((item) => item !== t))}><X size={14} /></button>
           </span>
         ))}
       </div>
-      <form className="flex items-center gap-2" onSubmit={(e) => {
+      <form className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 min-[26rem]:grid-cols-[1fr_1fr_auto]" onSubmit={(e) => {
         e.preventDefault()
         if (!word.trim()) return
         const next = upsertTerm(terms, { word: word.trim(), alias: alias.trim() })
@@ -32,7 +32,7 @@ function Terms({ terms, onChange }: { terms: Term[]; onChange: (terms: Term[]) =
         setWord('')
         setAlias('')
       }}>
-        <input className="input min-w-0" aria-label="正確詞彙" value={word} maxLength={64} placeholder="正確詞彙" onChange={(e) => setWord(e.target.value)} />
+        <input className="input col-span-2 min-[26rem]:col-span-1" aria-label="正確詞彙" value={word} maxLength={64} placeholder="正確詞彙" onChange={(e) => setWord(e.target.value)} />
         <input className="input min-w-0" aria-label="常見誤字" value={alias} maxLength={64} placeholder="誤字（選填）" onChange={(e) => setAlias(e.target.value)} />
         <button className="btn btn-secondary shrink-0 px-3" aria-label="加入詞彙" disabled={!word.trim() || (terms.length >= 80 && !terms.some((t) => t.word.toLowerCase() === word.trim().toLowerCase()))}><Plus size={18} /></button>
       </form>

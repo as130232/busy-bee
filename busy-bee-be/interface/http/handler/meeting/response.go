@@ -50,7 +50,7 @@ type createResponse struct {
 func toMeetingResponse(m domainmeeting.Meeting) meetingResponse {
 	return meetingResponse{
 		SuggestedTitle: m.SuggestedTitle,
-		ProjectID:      m.ProjectID, AudioDeleted: m.Status == domainmeeting.StatusCompleted && m.AudioGCSPath == "", AudioExpiresAt: m.AudioExpiresAt,
+		ProjectID:      m.ProjectID, AudioDeleted: m.Status == domainmeeting.StatusCompleted && !m.AudioAvailable(time.Now()), AudioExpiresAt: m.AudioExpiresAt,
 		ID:              m.ID.String(),
 		Title:           m.Title,
 		Status:          string(m.Status),

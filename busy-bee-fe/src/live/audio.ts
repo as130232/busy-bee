@@ -1,4 +1,6 @@
 // 即時會議音訊（F-LIVE）：分頁＋麥克風，或單獨使用麥克風。
+import { flushRecorder, stopRecorder } from '../recording/mediaRecorder'
+
 export type AudioMode = 'tab' | 'mic'
 
 /** 音訊來源：remote 為遠端講者（如 Meet 分頁），local 為自己的麥克風（被拒時為 null）。 */
@@ -198,6 +200,7 @@ registerProcessor('pcm-capture', PcmCapture)
 
 export interface PcmCapture {
   stop(): void
+  resume?(): void
   /** AudioContext 狀態（running / suspended / closed），診斷無聲用。 */
   contextState(): string
 }
@@ -228,6 +231,7 @@ export async function startPcmCapture(
     node.port.onmessage = (e: MessageEvent<Float32Array>) => onFrame(floatTo16BitPCM(e.data))
     src.connect(node)
     return {
+      resume: () => resumeContext(ctx),
       stop() {
         node.port.onmessage = null
         src.disconnect()
@@ -251,6 +255,9 @@ const CHUNK_MS = 10_000
 
 export interface MixedRecorder {
   mimeType: string
+  flush?(): void
+  resume?(): void
+  interrupted?(): boolean
   /** 停止並等最後一塊資料送出。 */
   stop(): Promise<void>
   /** 目前混音（實際錄進檔案的聲音）的峰值振幅 0–1；偵測「錄到的是靜音」用。 */
@@ -281,6 +288,10 @@ export function startMixedRecorder(streams: MediaStream[], onChunk: ((blob: Blob
   }
 }
 
+function resumeContext(ctx: AudioContext) {
+  if (ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {})
+}
+
 function connectAudio(ctx: AudioContext, streams: MediaStream[], onChunk: ((blob: Blob) => void) | null): MixedRecorder {
   void ctx.resume().catch(() => {}) // 若無法啟動，由 15 秒靜音偵測提示。
   const dest = ctx.createMediaStreamDestination()
@@ -304,11 +315,13 @@ function connectAudio(ctx: AudioContext, streams: MediaStream[], onChunk: ((blob
     meters.set(s, meter)
     return src
   }
-  const sources = streams.map(connect)
+  const sources = new Map(streams.map((stream) => [stream, connect(stream)]))
   const mimeType = pickRecorderMime()
   let recorder: MediaRecorder | undefined
+  let interrupted = false
   if (onChunk) {
     recorder = new MediaRecorder(dest.stream, { mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND })
+    recorder.onerror = recorder.onstop = () => { interrupted = true }
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) onChunk(e.data)
     }
@@ -316,6 +329,9 @@ function connectAudio(ctx: AudioContext, streams: MediaStream[], onChunk: ((blob
   }
   return {
     mimeType,
+    flush: () => flushRecorder(recorder),
+    resume: () => resumeContext(ctx),
+    interrupted: () => interrupted || recorder?.state === 'inactive',
     peak: () => peak(analyser),
     streamPeak: (s) => {
       const meter = meters.get(s)
@@ -323,22 +339,24 @@ function connectAudio(ctx: AudioContext, streams: MediaStream[], onChunk: ((blob
     },
     contextState: () => ctx.state,
     addStream: (s) => {
-      sources.push(connect(s))
+      // 麥克風重連後移除已結束的舊音軌和量測節點。
+      for (const [stream, node] of sources) {
+        if (stream.active !== false) continue
+        node.disconnect()
+        sources.delete(stream)
+        meters.delete(stream)
+      }
+      sources.set(s, connect(s))
     },
-    stop: () =>
-      new Promise<void>((resolve) => {
-        const finish = () => {
-          sources.forEach((s) => s.disconnect())
-          meters.clear()
-          void ctx.close()
-          resolve()
-        }
-        if (!recorder || recorder.state === 'inactive') {
-          finish()
-          return
-        }
-        recorder.onstop = finish
-        recorder.stop()
-      }),
+    stop: async () => {
+      if (recorder) {
+        await stopRecorder(recorder)
+        recorder.ondataavailable = null
+      }
+      sources.forEach((s) => s.disconnect())
+      sources.clear()
+      meters.clear()
+      void ctx.close()
+    },
   }
 }

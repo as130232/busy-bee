@@ -1,5 +1,6 @@
 // 即時會議備份保留原有 IndexedDB 名稱、版本及 key。新版 metadata 記 Firebase UID，
 // 舊版沒有 UID，必須先由會議查詢 API 驗證所有權，才能顯示或存取音檔。
+import { readAudioParts } from '../recording/audioParts'
 import type { LiveNotes } from '../services/api/client'
 
 export interface SessionMeta {
@@ -50,7 +51,7 @@ export class RecordingStore {
   }
 
   private db(): Promise<IDBDatabase> {
-    this.dbPromise ??= new Promise((resolve, reject) => {
+    this.dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(this.name, 1)
       req.onupgradeneeded = () => {
         const db = req.result
@@ -58,8 +59,19 @@ export class RecordingStore {
         const chunks = db.createObjectStore(CHUNKS, { autoIncrement: true })
         chunks.createIndex('meetingId', 'meetingId')
       }
-      req.onsuccess = () => resolve(req.result)
+      req.onsuccess = () => {
+        const db = req.result
+        db.onclose = () => { this.dbPromise = null }
+        db.onversionchange = () => {
+          db.close()
+          this.dbPromise = null
+        }
+        resolve(db)
+      }
       req.onerror = () => reject(req.error)
+    }).catch((error) => {
+      this.dbPromise = null
+      throw error
     })
     return this.dbPromise
   }
@@ -128,11 +140,12 @@ export class RecordingStore {
     const tx = db.transaction([SESSIONS, CHUNKS])
     const meta = await this.owned(tx, meetingId)
     if (!meta) return null
-    const rows = await promisify<{ data: ArrayBuffer }[]>(
-      tx.objectStore(CHUNKS).index('meetingId').getAll(meetingId),
+    const parts = await readAudioParts(
+      tx.objectStore(CHUNKS).index('meetingId').openCursor(meetingId),
+      (cursor) => cursor.value.data,
     )
-    if (meta.ownerId !== this.access.ownerId() || !rows.length) return null
-    return new Blob(rows.map((r) => r.data), { type: meta.mimeType })
+    if (meta.ownerId !== this.access.ownerId() || !parts.length) return null
+    return new Blob(parts, { type: meta.mimeType })
   }
 
   async remove(meetingId: string): Promise<void> {

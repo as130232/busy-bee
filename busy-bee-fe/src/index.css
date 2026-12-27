@@ -169,6 +169,12 @@
 }
 
 @layer base {
+  /* 橫向使用時讓內容避開瀏海。fixed 分頁與對話框另在各自容器處理。 */
+  #root {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
   body {
     margin: 0;
     min-height: 100dvh;
@@ -193,6 +199,22 @@
 }
 
 @layer components {
+  .sheet-panel {
+    max-height: 90dvh;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    overflow-wrap: anywhere;
+  }
+
+  /* 保留短螢幕上表單的操作高度，多出的內容在面板內捲動。 */
+  .sheet-panel > * {
+    flex-shrink: 0;
+  }
+
+  .prose {
+    overflow-wrap: anywhere;
+  }
+
   .btn {
     @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition outline-none select-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-bg active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
@@ -215,7 +237,7 @@
   }
 
   .input {
-    @apply h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-fg transition sm:text-sm outline-none placeholder:text-muted focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/30;
+    @apply h-11 w-full min-w-0 max-w-full rounded-lg border border-border bg-surface px-3 text-base text-fg transition sm:text-sm outline-none placeholder:text-muted focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/30;
   }
 
   .progress {
@@ -237,5 +259,16 @@
 
   .progress::-moz-progress-bar {
     background: var(--bb-accent);
+  }
+}
+
+/* 覆蓋零散的 text-sm 與 sm:text-sm，避免 iOS 直向及橫向聚焦時自動放大。 */
+@media (max-width: 40rem), (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']),
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: max(1rem, 16px);
+    scroll-margin-block: 1rem;
   }
 }

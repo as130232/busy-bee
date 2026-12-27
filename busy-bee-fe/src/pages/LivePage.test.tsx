@@ -43,6 +43,19 @@ afterEach(() => {
 })
 
 describe('LivePage', () => {
+  it('混音器中斷後停止錄音動畫，顯示可保留已錄片段的處理方式', () => {
+    const page = setup({ phase: 'live', recordingInterrupted: true, liveDisabled: true })
+    expect(page.container.querySelector('[class*="animate-pulse"]')).toBeNull()
+    expect(screen.getByText(/結束並上傳已錄部分/)).toBeInTheDocument()
+    expect(screen.queryByText(/錄音仍會繼續/)).toBeNull()
+  })
+
+  it('錄音沒有資料時回到紀錄列表，不顯示無效的重試按鈕', () => {
+    setup({ phase: 'error', recordingEmpty: true, error: '沒有收到可上傳的錄音' })
+    expect(screen.getByRole('link', { name: '回紀錄列表' })).toBeInTheDocument()
+    expect(screen.queryByText('重試上傳')).toBeNull()
+  })
+
   it('手機預設使用單路麥克風，選擇專案上下文、語言與暫存模式', () => {
     setup()
     expect(screen.queryByRole('radio', { name: '瀏覽器分頁＋麥克風' })).toBeNull()

@@ -149,6 +149,9 @@ func (uc *UseCases) Start(ctx context.Context, userID uuid.UUID, in StartInput) 
 		UserID: userID, Title: title, AudioGCSPath: path, ProjectID: in.ProjectID, Temporary: in.Temporary,
 		Scenario: meeting.ParseScenario(in.Scenario), Language: meeting.ParseLanguage(in.Language),
 	})
+	if errors.Is(err, meeting.ErrStatusConflict) {
+		return meeting.Meeting{}, apperr.New(errcode.Conflict)
+	}
 	if err != nil {
 		return meeting.Meeting{}, apperr.Wrap(err, errcode.Internal)
 	}

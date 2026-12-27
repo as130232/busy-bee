@@ -125,7 +125,7 @@ function Conversation({ ownerId }: { ownerId: string }) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <QuestionScope
           ids={meetingIds}
@@ -187,7 +187,7 @@ function Conversation({ ownerId }: { ownerId: string }) {
                 <button
                   key={q}
                   type="button"
-                  className="rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-fg transition outline-none hover:border-accent/50 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent/50"
+                  className="min-h-11 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-fg transition outline-none hover:border-accent/50 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent/50 sm:min-h-8"
                   onClick={() => {
                     setQuestion(q)
                     void ask(q)
@@ -213,16 +213,16 @@ function Conversation({ ownerId }: { ownerId: string }) {
           )}
           <div className="rounded-xl border border-border bg-surface px-4 py-3">
             {/* 標頭：問題 + 建立時間 + 重新產生 */}
-            <div className="mb-3 flex items-start justify-between gap-3 border-b border-border pb-3">
+            <div className="mb-3 flex flex-col items-start justify-between gap-3 border-b border-border pb-3 sm:flex-row">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{asked.question}</p>
+                <p className="text-sm font-medium whitespace-pre-wrap">{asked.question}</p>
                 <p className="mt-0.5 font-mono text-xs text-muted">
                   {formatDateTime(asked.askedAt)}
                 </p>
               </div>
               <button
                 type="button"
-                className="btn btn-secondary h-8 shrink-0 px-2.5 text-xs"
+                className="btn btn-secondary shrink-0 px-2.5 text-xs sm:h-8"
                 disabled={loading}
                 onClick={() => void ask(asked.question, true)}
               >
@@ -275,9 +275,9 @@ function Conversation({ ownerId }: { ownerId: string }) {
                   className="rounded-xl border border-border bg-surface px-4 py-3 transition hover:border-accent"
                 >
                   <div className="flex items-baseline gap-2">
-                    <span className="text-accent-fg text-sm font-semibold">[{s.index}]</span>
-                    <span className="text-sm font-medium">{s.title}</span>
-                    {s.startMs != null && <span className="ml-auto font-mono text-xs text-muted">{formatClock(s.startMs / 1000)}</span>}
+                    <span className="shrink-0 text-accent-fg text-sm font-semibold">[{s.index}]</span>
+                    <span className="min-w-0 text-sm font-medium">{s.title}</span>
+                    {s.startMs != null && <span className="ml-auto shrink-0 font-mono text-xs text-muted">{formatClock(s.startMs / 1000)}</span>}
                   </div>
                   <p className="mt-1 line-clamp-2 text-xs text-muted">{s.snippet}</p>
                 </Link>

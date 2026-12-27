@@ -151,7 +151,7 @@ func (r *ActionItemRepo) UpdateReminder(ctx context.Context, id, userID uuid.UUI
 
 func (r *ActionItemRepo) ClaimReminder(ctx context.Context, item domainactionitem.ActionItem) (*time.Time, error) {
 	claimed, err := r.q.ClaimActionItemReminder(ctx, sqlcgen.ClaimActionItemReminderParams{
-		ID: item.ID, UserID: item.UserID, DueAt: item.DueAt, RemindBeforeMin: int32(item.RemindBeforeMin),
+		ID: item.ID, UserID: item.UserID, DueAt: item.DueAt, RemindBeforeMin: int32(item.RemindBeforeMin), Description: item.Description,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

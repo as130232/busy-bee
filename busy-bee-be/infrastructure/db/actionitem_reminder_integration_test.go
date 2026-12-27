@@ -31,6 +31,14 @@ func TestActionItemReminder_ClaimAndReschedule(t *testing.T) {
 	if err != nil || !item.Edited {
 		t.Fatal("設定失敗", err)
 	}
+	beforeEdit := item
+	item, err = repo.UpdateDescription(ctx, item.ID, user.ID, "更新後的待辦")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := repo.ClaimReminder(ctx, beforeEdit); err != nil || stale != nil {
+		t.Fatal("不應使用過時的待辦內容推播", err)
+	}
 	at, err := repo.ClaimReminder(ctx, item)
 	if err != nil || at == nil {
 		t.Fatal("應取得發送權", err)

@@ -1,5 +1,6 @@
 import type { Language, Scenario } from '../services/api/client'
 import { formatFileStamp } from '../utils/format'
+import { readAudioParts } from './audioParts'
 
 export interface RecordingSettings {
   ownerId: string
@@ -169,7 +170,11 @@ export async function claimDraft(ownerId: string, id: string) {
       draft,
       async file() {
         if (closed) throw new Error('這段錄音已經處理完畢。')
-        const chunks: ArrayBuffer[] = await read(db.transaction(CHUNKS).objectStore(CHUNKS).getAll(range(ownerId, id)))
+        const chunks = await readAudioParts(
+          db.transaction(CHUNKS).objectStore(CHUNKS).openCursor(range(ownerId, id)),
+          (cursor) => cursor.value,
+        )
+        if (closed) throw new Error('這段錄音已經處理完畢。')
         const file = recordingFile(chunks, draft.mimeType, draft.startedAt)
         if (!file.size || file.size !== draft.bytes) throw new Error('錄音備份不完整，無法上傳。')
         return file

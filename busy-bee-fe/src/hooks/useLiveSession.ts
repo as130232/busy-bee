@@ -10,13 +10,29 @@ export function useLiveSession() {
   useEffect(() => () => session.dispose(), [session])
 
   // 會議進行中離開頁面 → 原生「資料未儲存」警告
-  const active = state.phase === 'starting' || state.phase === 'live' || state.phase === 'finishing' || state.phase === 'uploading'
+  const active = state.phase === 'starting' || state.phase === 'live' || state.phase === 'finishing' ||
+    state.phase === 'uploading' || (state.phase === 'error' && !state.temporary && state.backupFailed)
   useEffect(() => {
     if (!active) return
     const warn = (e: BeforeUnloadEvent) => e.preventDefault()
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [active])
+
+  useEffect(() => {
+    if (state.phase !== 'starting' && state.phase !== 'live') return
+    const flush = () => session.flushAudio()
+    const restore = () => session.resumeAudio()
+    const visibility = () => document.hidden ? flush() : restore()
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('pageshow', restore)
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('pageshow', restore)
+    }
+  }, [session, state.phase])
 
   // 手機切回前景後重新取得 Wake Lock。瀏覽器會在分頁隱藏時自動釋放。
   useEffect(() => {

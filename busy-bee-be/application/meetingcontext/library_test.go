@@ -28,6 +28,13 @@ func (r *memoryLibrary) GetForUser(_ context.Context, id, uid uuid.UUID) (meetin
 	}
 	return meeting.Meeting{ID: id, UserID: uid, Status: meeting.StatusCompleted, AudioGCSPath: path}, nil
 }
+func (r *memoryLibrary) LockLibrary(_ context.Context, uid uuid.UUID) error {
+	if uid != r.owner {
+		return errors.New("wrong owner")
+	}
+	r.locked = true
+	return nil
+}
 func (r *memoryLibrary) LockAudio(_ context.Context, id, uid uuid.UUID) error {
 	r.locked = true
 	return nil
@@ -57,6 +64,9 @@ func (r *memoryLibrary) Expired(context.Context) ([]meeting.Meeting, error) {
 	return []meeting.Meeting{{ID: r.id, UserID: r.owner}}, nil
 }
 func (r *memoryLibrary) SaveLibrary(_ context.Context, owner string, l mc.Library) (mc.Library, error) {
+	if !r.locked {
+		return l, errors.New("missing library lock")
+	}
 	return l, mc.ErrLibraryChanged
 }
 func (r *memoryLibrary) ReadLibrary(_ context.Context, owner string) (mc.Library, error) {
@@ -67,7 +77,7 @@ func (r *memoryLibrary) ReadLibrary(_ context.Context, owner string) (mc.Library
 }
 func TestRemoveAudioRetry(t *testing.T) {
 	r := &memoryLibrary{owner: uuid.New(), id: uuid.New()}
-	u := LibraryUC{Repo: r, Storage: r, WithTx: func(_ context.Context, fn func(AudioClaim) error) error {
+	u := LibraryUC{Repo: r, Storage: r, WithTx: func(_ context.Context, fn func(LibraryTx) error) error {
 		defer func() { r.locked = false }()
 		return fn(r)
 	}}
@@ -95,7 +105,10 @@ func TestRemoveAudioRetry(t *testing.T) {
 }
 func TestLibraryVersionAndScope(t *testing.T) {
 	r := &memoryLibrary{owner: uuid.New()}
-	u := LibraryUC{Repo: r}
+	u := LibraryUC{Repo: r, WithTx: func(_ context.Context, fn func(LibraryTx) error) error {
+		defer func() { r.locked = false }()
+		return fn(r)
+	}}
 	ctx := context.Background()
 	_, err := u.Save(ctx, r.owner, mc.Library{Retention: "week", Terms: []mc.Term{}, Projects: []mc.Project{}})
 	wantCode(t, err, errcode.Conflict)

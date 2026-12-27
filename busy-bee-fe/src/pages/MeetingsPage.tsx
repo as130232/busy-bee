@@ -29,7 +29,7 @@ function Chip({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
+      className={`inline-flex min-h-11 max-w-full shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium wrap-anywhere transition outline-none focus-visible:ring-2 focus-visible:ring-accent/50 sm:min-h-8 ${
         active
           ? 'border-accent bg-accent/10 text-accent-fg'
           : 'border-border text-muted hover:text-fg'
@@ -80,6 +80,11 @@ export function MeetingsPage() {
   // 進階篩選（來源、標籤）收在 Sheet，作用中的數量顯示在「篩選」鈕上
   const advancedCount = (source !== 'all' ? 1 : 0) + (tag ? 1 : 0) + (projectId ? 1 : 0)
   const filtering = Boolean(search) || scenario !== 'all' || advancedCount > 0
+  const clearAdvanced = () => {
+    setSource('all')
+    setTag(null)
+    setProjectId('')
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -88,27 +93,30 @@ export function MeetingsPage() {
         <input
           className="input pl-9"
           type="search"
+          aria-label="搜尋標題或逐字稿"
           placeholder="搜尋標題或逐字稿…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
-      {/* 單排篩選：情境 chips + 進階篩選鈕（來源、標籤） */}
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
-        <Chip active={scenario === 'all'} onClick={() => setScenario('all')}>
-          全部
-        </Chip>
-        {scenarioKeys.map((s) => (
-          <Chip
-            key={s}
-            active={scenario === s}
-            dot={scenarioThemes[s].dot}
-            onClick={() => setScenario(scenario === s ? 'all' : s)}
-          >
-            {scenarioLabels[s]}
+      {/* 只有情境列橫向捲動，進階篩選及套用數量保持可見。 */}
+      <div className="flex items-center gap-2">
+        <div role="group" aria-label="紀錄情境" className="-ml-0.5 flex min-w-0 gap-2 overflow-x-auto p-0.5 [scrollbar-width:none]">
+          <Chip active={scenario === 'all'} onClick={() => setScenario('all')}>
+            全部
           </Chip>
-        ))}
+          {scenarioKeys.map((s) => (
+            <Chip
+              key={s}
+              active={scenario === s}
+              dot={scenarioThemes[s].dot}
+              onClick={() => setScenario(scenario === s ? 'all' : s)}
+            >
+              {scenarioLabels[s]}
+            </Chip>
+          ))}
+        </div>
         <Chip active={advancedCount > 0} onClick={() => setFilterOpen(true)}>
           <SlidersHorizontal className="size-3.5" />
           篩選{advancedCount > 0 && ` ${advancedCount}`}
@@ -119,7 +127,7 @@ export function MeetingsPage() {
         <Sheet onClose={() => setFilterOpen(false)} className="max-h-[85dvh] overflow-y-auto">
           <div className="flex items-center justify-between">
             <h2 className="m-0 text-heading font-semibold">篩選</h2>
-            <button type="button" className="btn btn-ghost size-9 px-0" aria-label="關閉" onClick={() => setFilterOpen(false)}>
+            <button type="button" className="btn btn-ghost size-11 px-0" aria-label="關閉" onClick={() => setFilterOpen(false)}>
               <X className="size-4" />
             </button>
           </div>
@@ -162,11 +170,7 @@ export function MeetingsPage() {
             <button
               type="button"
               className="btn btn-secondary flex-1"
-              onClick={() => {
-                setSource('all')
-                setTag(null)
-                setProjectId('')
-              }}
+              onClick={clearAdvanced}
             >
               清除
             </button>
@@ -193,7 +197,15 @@ export function MeetingsPage() {
           emptyText={filtering ? '沒有符合的紀錄' : '還沒有紀錄'}
           emptyDescription={filtering ? '換個關鍵字或清除篩選試試。' : '錄下第一段對話，AI 會幫你整理重點與待辦。'}
           emptyAction={
-            filtering ? undefined : (
+            filtering ? (
+              <button type="button" className="btn btn-secondary" onClick={() => {
+                setSearch('')
+                setScenario('all')
+                clearAdvanced()
+              }}>
+                清除搜尋與篩選
+              </button>
+            ) : (
               <button type="button" className="btn btn-primary" onClick={() => navigate('/')}>
                 <Mic className="size-4" />
                 開始錄音

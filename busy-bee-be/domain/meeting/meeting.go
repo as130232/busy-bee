@@ -147,6 +147,12 @@ type SummaryResult struct {
 	Title    string
 }
 
+// AudioAvailable 在排程尚未清除過期音檔時也禁止新簽發下載網址或開始校正。
+func (m Meeting) AudioAvailable(now time.Time) bool {
+	return !m.Temporary && !m.AudioDeleting && m.AudioGCSPath != "" &&
+		(m.AudioExpiresAt == nil || m.AudioExpiresAt.After(now))
+}
+
 type Meeting struct {
 	Temporary      bool
 	SuggestedTitle string
@@ -246,7 +252,8 @@ type ManageRepository interface {
 type ReminderRepository interface {
 	// ListDueReminders 到達提醒時間且未提醒過的排程會議（過期 1 小時以上不再提醒）。
 	ListDueReminders(ctx context.Context) ([]Meeting, error)
-	MarkReminded(ctx context.Context, id uuid.UUID) error
+	ClaimReminder(ctx context.Context, m Meeting) (*time.Time, error)
+	ReleaseReminder(ctx context.Context, m Meeting, claimedAt time.Time) error
 }
 
 // HistoryEntry 只帶出追蹤決策用的摘要，不回傳音訊路徑或整份逐字稿。

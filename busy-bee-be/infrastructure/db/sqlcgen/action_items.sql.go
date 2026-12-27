@@ -16,7 +16,7 @@ const claimActionItemReminder = `-- name: ClaimActionItemReminder :one
 UPDATE action_items
 SET reminded_at = now(), updated_at = now()
 WHERE id = $1 AND user_id = $2 AND NOT done AND reminded_at IS NULL
-  AND due_at = $3 AND remind_before_min = $4
+  AND due_at = $3 AND remind_before_min = $4 AND description = $5
   AND due_at <= now() + remind_before_min * interval '1 minute'
 RETURNING reminded_at
 `
@@ -26,6 +26,7 @@ type ClaimActionItemReminderParams struct {
 	UserID          uuid.UUID
 	DueAt           *time.Time
 	RemindBeforeMin int32
+	Description     string
 }
 
 func (q *Queries) ClaimActionItemReminder(ctx context.Context, arg ClaimActionItemReminderParams) (*time.Time, error) {
@@ -34,6 +35,7 @@ func (q *Queries) ClaimActionItemReminder(ctx context.Context, arg ClaimActionIt
 		arg.UserID,
 		arg.DueAt,
 		arg.RemindBeforeMin,
+		arg.Description,
 	)
 	var reminded_at *time.Time
 	err := row.Scan(&reminded_at)

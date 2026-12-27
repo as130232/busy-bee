@@ -23,26 +23,25 @@ func TestCorrectionRepo_CreateLimitsAndActive(t *testing.T) {
 		t.Fatalf("create meeting: %v", err)
 	}
 	repo := NewCorrectionRepo(pool)
-	snap := domaincorrection.Snapshot{Transcript: "t"}
 
-	c1, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, snap, domaincorrection.Guidance{})
+	c1, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{})
 	if err != nil || c1.Attempt != 1 || c1.Status != domaincorrection.StatusQueued {
 		t.Fatalf("first create = %+v err %v", c1, err)
 	}
-	if _, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, snap, domaincorrection.Guidance{}); !errors.Is(err, domaincorrection.ErrActiveExists) {
+	if _, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{}); !errors.Is(err, domaincorrection.ErrActiveExists) {
 		t.Fatalf("進行中再建立應 ErrActiveExists，got %v", err)
 	}
 	if _, err := repo.UpdateStatus(ctx, c1.ID, domaincorrection.StatusQueued, domaincorrection.StatusFailed, "x"); err != nil {
 		t.Fatalf("fail c1: %v", err)
 	}
-	c2, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, snap, domaincorrection.Guidance{})
+	c2, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{})
 	if err != nil || c2.Attempt != 2 {
 		t.Fatalf("second create = %+v err %v", c2, err)
 	}
 	if _, err := repo.UpdateStatus(ctx, c2.ID, domaincorrection.StatusQueued, domaincorrection.StatusFailed, "x"); err != nil {
 		t.Fatalf("fail c2: %v", err)
 	}
-	if _, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, snap, domaincorrection.Guidance{}); !errors.Is(err, domaincorrection.ErrStatusConflict) {
+	if _, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{}); !errors.Is(err, domaincorrection.ErrStatusConflict) {
 		t.Fatalf("超過上限應 ErrStatusConflict，got %v", err)
 	}
 	if n, _ := repo.CountForMeeting(ctx, m.ID, u.ID); n != 2 {
@@ -82,11 +81,12 @@ func TestCorrectionRepo_ApplyAndRevert(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Snapshot{
-		Segments: origSegs, Transcript: "A: 小娃", SummarySections: origSecs, Summary: "舊",
-	}, domaincorrection.Guidance{})
+	c, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c.Original.Transcript != "A: 小娃" || c.Original.Summary != "舊" || len(c.Original.Segments) != 1 || len(c.Original.SummarySections) != 1 {
+		t.Fatal("未保留當下的逐字稿與摘要快照")
 	}
 	if c, err = repo.UpdateStatus(ctx, c.ID, domaincorrection.StatusQueued, domaincorrection.StatusRunning, ""); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestCorrectionRepo_ApplyAndRevertRespectConcurrentUserChanges(t *testing.T)
 	}
 	ai, _ := items.Insert(ctx, m.ID, u.ID, domainactionitem.Extracted{Description: "AI 項"}, 0)
 
-	c, _ := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Snapshot{Segments: orig, Transcript: "x"}, domaincorrection.Guidance{})
+	c, _ := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{})
 	c, _ = repo.UpdateStatus(ctx, c.ID, domaincorrection.StatusQueued, domaincorrection.StatusRunning, "")
 
 	// worker 讀完後、寫回前：使用者手改段落 1、勾選 AI 項
@@ -237,7 +237,7 @@ func TestCorrectionRepo_GuidanceRoundTrip(t *testing.T) {
 	}
 	repo := NewCorrectionRepo(pool)
 	g := domaincorrection.Guidance{Replacements: []domainmeeting.ReplaceRule{{From: "DBA", To: "DVA"}}, Note: "內部代號"}
-	c, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Snapshot{Transcript: "t"}, g)
+	c, err := repo.CreateWithSnapshot(ctx, m.ID, u.ID, g)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,5 +247,60 @@ func TestCorrectionRepo_GuidanceRoundTrip(t *testing.T) {
 	}
 	if len(got.Guidance.Replacements) != 1 || got.Guidance.Replacements[0].To != "DVA" || got.Guidance.Note != "內部代號" {
 		t.Errorf("guidance = %+v", got.Guidance)
+	}
+}
+
+func TestAudioRemovalBlocksCorrectionsAndCanRetry(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	u := testUser(t, pool)
+	meetings, corrections := NewMeetingRepo(pool), NewCorrectionRepo(pool)
+	m, err := meetings.Create(ctx, domainmeeting.Meeting{UserID: u.ID, Title: "校正", Status: domainmeeting.StatusCompleted, AudioGCSPath: "audio/example.webm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meetings.UpdateTranscriptSegments(ctx, m.ID, u.ID, []domainmeeting.TranscriptSegment{{Text: "原文"}}, "原文"); err != nil {
+		t.Fatal(err)
+	}
+	claim := func() error {
+		return WithMeetingTx(ctx, pool, func(repo *MeetingRepo) error {
+			if err := repo.LockAudio(ctx, m.ID, u.ID); err != nil {
+				return err
+			}
+			_, err := repo.ClaimAudio(ctx, m.ID, u.ID)
+			return err
+		})
+	}
+	c, err := corrections.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(); !errors.Is(err, domainmeeting.ErrStatusConflict) {
+		t.Fatal("校正進行中不應刪音", err)
+	}
+	if _, err := corrections.UpdateStatus(ctx, c.ID, domaincorrection.StatusQueued, domaincorrection.StatusFailed, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(); !errors.Is(err, domainmeeting.ErrStatusConflict) {
+		t.Fatal("刪除尚在進行時不應重複取得執行權", err)
+	}
+	if _, err := corrections.CreateWithSnapshot(ctx, m.ID, u.ID, domaincorrection.Guidance{}); !errors.Is(err, domaincorrection.ErrAudioUnavailable) {
+		t.Fatal("刪除中的音檔不應校正", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE meetings SET audio_expires_at=now()-interval '2 minutes' WHERE id=$1 AND user_id=$2", m.ID, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(); err != nil {
+		t.Fatal("逾時後應能重試", err)
+	}
+	if err := meetings.FinishAudio(ctx, m.ID, u.ID, m.AudioGCSPath); err != nil {
+		t.Fatal(err)
+	}
+	after, err := meetings.GetForUser(ctx, m.ID, u.ID)
+	if err != nil || after.AudioGCSPath != "" || after.AudioDeleting || after.AudioExpiresAt != nil || after.Transcript != "原文" {
+		t.Fatal("刪音後應保留原文", err)
 	}
 }

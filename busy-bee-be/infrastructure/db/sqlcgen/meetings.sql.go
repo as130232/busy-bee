@@ -65,9 +65,45 @@ func (q *Queries) AddMeetingLiveSeconds(ctx context.Context, arg AddMeetingLiveS
 	return i, err
 }
 
+const claimMeetingReminder = `-- name: ClaimMeetingReminder :one
+UPDATE meetings SET reminded_at = now(), updated_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'scheduled' AND reminded_at IS NULL
+  AND scheduled_at = $3 AND remind_before_min = $4 AND title = $5
+  AND scheduled_at - make_interval(mins => remind_before_min) <= now()
+  AND scheduled_at > now() - interval '1 hour'
+RETURNING reminded_at
+`
+
+type ClaimMeetingReminderParams struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	ScheduledAt     *time.Time
+	RemindBeforeMin int32
+	Title           string
+}
+
+func (q *Queries) ClaimMeetingReminder(ctx context.Context, arg ClaimMeetingReminderParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, claimMeetingReminder,
+		arg.ID,
+		arg.UserID,
+		arg.ScheduledAt,
+		arg.RemindBeforeMin,
+		arg.Title,
+	)
+	var reminded_at *time.Time
+	err := row.Scan(&reminded_at)
+	return reminded_at, err
+}
+
 const createLiveMeeting = `-- name: CreateLiveMeeting :one
 INSERT INTO meetings (user_id, title, audio_gcs_path, status, scenario, language, live_started_at, project_id, temporary_live)
-VALUES ($1, $2, $3, 'live', $4, $5, now(), $6, $7)
+SELECT $1::uuid, $2::text, $3::text, 'live',
+       $4::text, $5::text, now(), $6::text, $7::boolean
+WHERE $6::text = '' OR EXISTS (
+    SELECT 1 FROM user_libraries l WHERE l.user_id = $1::uuid
+    AND l.content->'projects' @> jsonb_build_array(jsonb_build_object('id', $6::text))
+    FOR SHARE
+)
 RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
@@ -288,7 +324,7 @@ func (q *Queries) DeleteMeeting(ctx context.Context, arg DeleteMeetingParams) (s
 const finishLiveMeeting = `-- name: FinishLiveMeeting :one
 UPDATE meetings
 SET live_notes = $3, status = 'scheduled', updated_at = now()
-WHERE id = $1 AND user_id = $2 AND status = 'live'
+WHERE id = $1 AND user_id = $2 AND status = 'live' AND NOT temporary_live
 RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 
@@ -593,12 +629,20 @@ func (q *Queries) ListUnfinishedMeetingIDs(ctx context.Context) ([]uuid.UUID, er
 	return items, nil
 }
 
-const markMeetingReminded = `-- name: MarkMeetingReminded :exec
-UPDATE meetings SET reminded_at = now(), updated_at = now() WHERE id = $1
+const releaseMeetingReminder = `-- name: ReleaseMeetingReminder :exec
+UPDATE meetings SET reminded_at = NULL, updated_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'scheduled' AND reminded_at = $3
+  AND live_started_at IS NULL
 `
 
-func (q *Queries) MarkMeetingReminded(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markMeetingReminded, id)
+type ReleaseMeetingReminderParams struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	RemindedAt *time.Time
+}
+
+func (q *Queries) ReleaseMeetingReminder(ctx context.Context, arg ReleaseMeetingReminderParams) error {
+	_, err := q.db.Exec(ctx, releaseMeetingReminder, arg.ID, arg.UserID, arg.RemindedAt)
 	return err
 }
 
@@ -823,7 +867,13 @@ func (q *Queries) SetMeetingFailed(ctx context.Context, arg SetMeetingFailedPara
 const startLiveFromScheduled = `-- name: StartLiveFromScheduled :one
 UPDATE meetings
 SET status = 'live', audio_gcs_path = $3, project_id = COALESCE(NULLIF($4::text, ''), project_id), live_started_at = now(), reminded_at = COALESCE(reminded_at, now()), updated_at = now()
-WHERE id = $1 AND user_id = $2 AND status = 'scheduled'
+WHERE meetings.id = $1 AND meetings.user_id = $2 AND status = 'scheduled'
+AND audio_gcs_path = '' AND live_started_at IS NULL AND scheduled_at IS NOT NULL
+AND ($4::text = '' OR EXISTS (
+    SELECT 1 FROM user_libraries l WHERE l.user_id = $2
+    AND l.content->'projects' @> jsonb_build_array(jsonb_build_object('id', $4::text))
+    FOR SHARE
+))
 RETURNING id, user_id, title, audio_gcs_path, status, transcript, duration_seconds, error_message, scheduled_at, remind_before_min, processed_at, created_at, updated_at, reminded_at, transcript_segments, speaker_names, summary, scenario, summary_sections, source_url, tags, language, live_notes, live_seconds, live_started_at, temporary_live, project_id, suggested_title, title_edited, tags_edited, audio_expires_at, audio_deleting
 `
 

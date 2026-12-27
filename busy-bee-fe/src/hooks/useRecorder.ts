@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { AudioParts } from '../recording/audioParts'
 import { recordingFile, startBackup, type RecordingSettings } from '../recording/backup'
+import { flushRecorder, stopRecorder } from '../recording/mediaRecorder'
 import { setRecordingActive } from './recordingGuard'
 
 export type RecorderPhase = 'idle' | 'recording' | 'paused' | 'interrupted' | 'unsupported'
@@ -34,7 +36,7 @@ export const MIN_AUDIO_BYTES = 1024
 export const NO_AUDIO_STALL_MS = 10_000
 
 const NO_AUDIO_WARNING =
-  '沒有收到麥克風的聲音，可能被通話或其他 App 占用。請結束占用麥克風的通話或 App，捨棄這段後重新錄音。'
+  '沒有收到麥克風的聲音，可能被通話或其他 App 占用。請結束通話或關閉占用麥克風的 App。若仍未恢復，可先結束並上傳已錄部分。'
 const EMPTY_RECORDING_ERROR =
   '這次沒有錄到聲音，所以沒有上傳。請確認麥克風沒有被通話或其他 App 占用後重新錄音。'
 
@@ -66,7 +68,7 @@ export function useRecorder(settings?: RecordingSettings) {
   const [starting, setStarting] = useState(false)
   const backupRef = useRef<ReturnType<typeof startBackup> | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
-  const chunksRef = useRef<Blob[]>([])
+  const chunksRef = useRef(new AudioParts())
   const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
   const wakeLockRef = useRef<WakeLockSentinel | null>(null)
   // 區分「使用者主動結束/捨棄」與「系統中斷」：後者才標記為 interrupted。
@@ -101,13 +103,16 @@ export function useRecorder(settings?: RecordingSettings) {
 
   // Screen Wake Lock：防止螢幕因閒置自動休眠（iOS 16.4+ / Chrome 支援；不支援時靜默略過）。
   const acquireWakeLock = useCallback(async () => {
-    if (!('wakeLock' in navigator)) return
+    const recorder = recorderRef.current
+    if (!('wakeLock' in navigator) || recorder?.state !== 'recording' || document.hidden) return
+    if (wakeLockRef.current && !wakeLockRef.current.released) return
     try {
       const lock = await navigator.wakeLock.request('screen')
-      if (recorderRef.current?.state === 'recording' && !userStoppingRef.current) wakeLockRef.current = lock
+      if (recorderRef.current === recorder && recorder.state === 'recording' && !userStoppingRef.current &&
+        (!wakeLockRef.current || wakeLockRef.current.released)) wakeLockRef.current = lock
       else await lock.release()
     } catch {
-      wakeLockRef.current = null // 取不到（權限/背景）不影響錄音，忽略
+      // 取不到（權限/背景）不影響錄音，忽略
     }
   }, [])
 
@@ -134,14 +139,10 @@ export function useRecorder(settings?: RecordingSettings) {
         userStoppingRef.current = true
         const backup = backupRef.current
         // stop() 會先送最後一個 dataavailable，等 onstop 才釋放備份鎖。
-        const release = () => void backup?.release()
-        recorder.onstop = release
-        try {
-          if (recorder.state !== 'inactive') recorder.stop()
-          else release()
-        } catch {
-          release()
-        }
+        void stopRecorder(recorder).then(() => {
+          recorder.ondataavailable = null
+          return backup?.release()
+        })
         recorderRef.current = null
       }
       recorder?.stream.getTracks().forEach((t) => t.stop())
@@ -151,24 +152,39 @@ export function useRecorder(settings?: RecordingSettings) {
     }
   }, [releaseWakeLock])
 
-  // 前景/背景切換：回前景且仍在錄音 → Wake Lock 進背景會被系統釋放，需重取；
-  // 轉入背景前主動 flush 一塊，盡量保住進背景前的音檔。
+  const interrupt = useCallback((recorder: MediaRecorder) => {
+    if (userStoppingRef.current || recorder !== recorderRef.current) return
+    stopTimer()
+    releaseWakeLock()
+    recorder.stream.getTracks().forEach((t) => t.stop())
+    setState((s) => ({ ...s, phase: 'interrupted' }))
+  }, [stopTimer, releaseWakeLock])
+
+  // 背景凍結時可能漏掉 stop / ended，回前景重新確認實際狀態。
   useEffect(() => {
     if (!isActive) return
+    const flush = () => flushRecorder(recorderRef.current)
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        if (state.phase === 'recording') void acquireWakeLock()
-      } else if (recorderRef.current?.state === 'recording') {
-        try {
-          recorderRef.current.requestData()
-        } catch {
-          /* 部分瀏覽器 inactive 時會丟錯，忽略 */
-        }
+      const recorder = recorderRef.current
+      if (!recorder || userStoppingRef.current) return
+      if (document.hidden) return flush()
+      const track = recorder.stream.getAudioTracks()[0]
+      if (recorder.state === 'inactive' || track?.readyState === 'ended') {
+        interrupt(recorder)
+      } else if (state.phase === 'recording') {
+        if (track?.muted) setState((s) => ({ ...s, warning: NO_AUDIO_WARNING }))
+        void acquireWakeLock()
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [isActive, state.phase, acquireWakeLock])
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('pageshow', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('pageshow', onVisibility)
+    }
+  }, [isActive, state.phase, acquireWakeLock, interrupt])
 
   // 從已收到的 chunks 組出檔案並清理狀態（無論 recorder 是使用者停或被系統停都適用）。
   const finalize = useCallback(
@@ -176,9 +192,9 @@ export function useRecorder(settings?: RecordingSettings) {
       recorder.stream.getTracks().forEach((t) => t.stop())
       recorder.ondataavailable = null
       const backup = backupRef.current
-      const file = recordingFile(chunksRef.current, recorder.mimeType, backup?.draft.startedAt ?? Date.now())
+      const file = recordingFile(chunksRef.current.parts(), recorder.mimeType, backup?.draft.startedAt ?? Date.now())
       backupRef.current = null
-      chunksRef.current = []
+      chunksRef.current = new AudioParts()
       recorderRef.current = null
       stopTimer()
       releaseWakeLock()
@@ -210,7 +226,7 @@ export function useRecorder(settings?: RecordingSettings) {
         return
       }
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND })
-      const chunks: Blob[] = []
+      const chunks = new AudioParts()
       chunksRef.current = chunks
       let backup: ReturnType<typeof startBackup> | null = null
       userStoppingRef.current = false
@@ -218,9 +234,9 @@ export function useRecorder(settings?: RecordingSettings) {
         if (e.data.size === 0) return
         backup?.append(e.data)
         if (recorder !== recorderRef.current) return
-        chunks.push(e.data)
+        chunks.append(e.data)
         lastDataAtRef.current = Date.now()
-        setState((s) => (s.warning ? { ...s, warning: null } : s))
+        if (!track?.muted) setState((s) => (s.warning ? { ...s, warning: null } : s))
       }
       // iOS 通話等占用麥克風時會把音軌靜音而不是停掉 recorder → 立即提醒
       const track = stream.getAudioTracks()[0]
@@ -229,13 +245,8 @@ export function useRecorder(settings?: RecordingSettings) {
       }
       // 系統中斷（休眠/來電/背景）會停掉 recorder；非使用者主動 → 標記 interrupted，
       // 停掉會誤導的計時器，已錄片段留在 chunksRef 等使用者結束上傳。
-      const onUnexpectedStop = () => {
-        if (userStoppingRef.current || recorder !== recorderRef.current) return // 使用者主動：由 stop()/discard() 處理
-        stopTimer()
-        releaseWakeLock()
-        recorder.stream.getTracks().forEach((t) => t.stop())
-        setState((s) => ({ ...s, phase: 'interrupted' }))
-      }
+      const onUnexpectedStop = () => interrupt(recorder)
+      if (track) track.onended = onUnexpectedStop
       recorder.onstop = onUnexpectedStop
       recorder.onerror = onUnexpectedStop
       recorder.start(1000) // 每秒收一塊，避免長錄音單一大 chunk
@@ -267,7 +278,7 @@ export function useRecorder(settings?: RecordingSettings) {
       startingRef.current = false
       if (mountedRef.current) setStarting(false)
     }
-  }, [settings, startTimer, stopTimer, acquireWakeLock, releaseWakeLock])
+  }, [settings, startTimer, interrupt, acquireWakeLock])
 
   const pause = useCallback(() => {
     if (recorderRef.current?.state !== 'recording') return
@@ -286,27 +297,14 @@ export function useRecorder(settings?: RecordingSettings) {
   }, [startTimer, acquireWakeLock])
 
   /** 結束錄音，將備份鎖交給上傳流程；系統中斷也能收尾。 */
-  const finish = useCallback(() => {
-    return new Promise<ReturnType<typeof finalize>>((resolve) => {
-      const recorder = recorderRef.current
-      if (!recorder || userStoppingRef.current) {
-        resolve(null)
-        return
-      }
-      userStoppingRef.current = true
-      // 已被系統停止（休眠/來電）：直接用手上已收到的 chunks 收尾，不等不會來的 onstop。
-      if (recorder.state === 'inactive') {
-        resolve(finalize(recorder))
-        return
-      }
-      recorder.onstop = () => resolve(finalize(recorder))
-      try {
-        recorder.stop()
-      } catch {
-        resolve(finalize(recorder)) // stop() 對非 recording 狀態丟錯時，仍以現有 chunks 收尾
-      }
-    })
-  }, [finalize])
+  const finish = useCallback(async () => {
+    const recorder = recorderRef.current
+    if (!recorder || userStoppingRef.current) return null
+    userStoppingRef.current = true
+    stopTimer()
+    await stopRecorder(recorder)
+    return finalize(recorder)
+  }, [finalize, stopTimer])
 
   /** 維持只需 File 的用法，讓沒有接手上傳的備份可在本機救回。 */
   const stop = useCallback(async () => {
@@ -329,7 +327,7 @@ export function useRecorder(settings?: RecordingSettings) {
       /* 系統已中斷，直接釋放麥克風 */
     }
     recorder.stream.getTracks().forEach((t) => t.stop())
-    chunksRef.current = []
+    chunksRef.current = new AudioParts()
     recorderRef.current = null
     stopTimer()
     releaseWakeLock()

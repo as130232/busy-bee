@@ -545,6 +545,12 @@ export function projectHistory(idToken: string, id: string) {
   return request<HistoryEntry[]>('/api/v1/users/me/projects/' + id + '/history', { method: 'GET' }, idToken)
 }
 
+export type MonthlyUsage = components['schemas']['MonthlyUsage']
+
+export function getMonthlyUsage(idToken: string) {
+  return request<MonthlyUsage>('/api/v1/users/me/usage', { method: 'GET' }, idToken)
+}
+
 export type Library = components['schemas']['Library']
 export type Project = components['schemas']['Project']
 export type Term = components['schemas']['Term']

@@ -23,13 +23,15 @@ type LibraryRepository interface {
 	Expired(context.Context) ([]meeting.Meeting, error)
 }
 
-type AudioClaim interface {
+type LibraryTx interface {
+	LockLibrary(context.Context, uuid.UUID) error
+	SaveLibrary(context.Context, string, mc.Library) (mc.Library, error)
 	LockAudio(context.Context, uuid.UUID, uuid.UUID) error
 	ClaimAudio(context.Context, uuid.UUID, uuid.UUID) (string, error)
 }
 
 type LibraryUC struct {
-	WithTx   func(context.Context, func(AudioClaim) error) error
+	WithTx   func(context.Context, func(LibraryTx) error) error
 	Repo     LibraryRepository
 	Contexts interface {
 		List(context.Context, uuid.UUID, uuid.UUID) ([]mc.Context, error)
@@ -56,7 +58,16 @@ func (u LibraryUC) Save(ctx context.Context, uid uuid.UUID, l mc.Library) (mc.Li
 			return mc.Library{}, apperr.New(errcode.Param, "projectId")
 		}
 	}
-	v, err := u.Repo.SaveLibrary(ctx, uid.String(), l)
+	var v mc.Library
+	err := u.WithTx(ctx, func(tx LibraryTx) error {
+		// 指派與建立即時會議先取得共享鎖。等待它們提交後，解除關聯才會看見所有新指派。
+		if err := tx.LockLibrary(ctx, uid); err != nil {
+			return err
+		}
+		var err error
+		v, err = tx.SaveLibrary(ctx, uid.String(), l)
+		return err
+	})
 	if errors.Is(err, mc.ErrLibraryChanged) {
 		return v, apperr.New(errcode.Conflict)
 	}
@@ -129,7 +140,7 @@ func (u LibraryUC) RemoveAudio(ctx context.Context, uid, id uuid.UUID) error {
 	}
 	// 與建立校正共用會議列鎖。外部儲存清理在 transaction 完成後才執行。
 	var path string
-	err = u.WithTx(ctx, func(tx AudioClaim) error {
+	err = u.WithTx(ctx, func(tx LibraryTx) error {
 		if e := tx.LockAudio(ctx, id, uid); e != nil {
 			return e
 		}

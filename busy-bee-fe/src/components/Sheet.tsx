@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 const panelBase =
-  'animate-sheet-up sm:animate-fade-in fixed inset-x-0 bottom-0 z-50 flex flex-col gap-3 rounded-t-2xl border-t border-border bg-surface p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:inset-x-auto sm:top-1/2 sm:left-1/2 sm:bottom-auto sm:w-full sm:max-w-sm sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:pb-4'
+  'sheet-panel animate-sheet-up sm:animate-fade-in fixed right-[env(safe-area-inset-right)] left-[env(safe-area-inset-left)] bottom-0 z-50 flex flex-col gap-3 rounded-t-2xl border-t border-border bg-surface p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:right-auto sm:left-1/2 sm:w-full sm:max-w-sm sm:-translate-x-1/2 sm:rounded-2xl sm:border sm:pb-4'
 
 /**
  * 底部彈出面板（手機）/ 置中對話框（桌機）。
@@ -38,15 +38,16 @@ export function Sheet({
   }, [onClose])
 
   const inset = useKeyboardInset()
-  // 只在鍵盤彈出時加 inline 樣式，避免覆蓋桌機置中（sm:bottom-auto）
+  // 橫放手機也可能超過 sm 斷點，顯示鍵盤時一律取消垂直置中。
+  const centered = inset ? '' : 'sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2'
   const style: CSSProperties | undefined = inset
-    ? { bottom: inset.bottom, maxHeight: inset.maxHeight, overflowY: 'auto', paddingBottom: '1.25rem' }
+    ? { bottom: inset.bottom, maxHeight: inset.maxHeight, paddingBottom: '1.25rem' }
     : undefined
 
   return createPortal(
     <>
       <div className="animate-fade-in fixed inset-0 z-40 bg-black/50" onClick={onClose} />
-      <div className={`${panelBase} ${className}`} style={style} role="dialog" aria-modal="true">
+      <div className={`${panelBase} ${centered} ${className}`} style={style} role="dialog" aria-modal="true">
         {children}
       </div>
     </>,
@@ -61,8 +62,10 @@ function useKeyboardInset(): { bottom: number; maxHeight: number } | null {
     const vv = window.visualViewport
     if (!vv) return
     const update = () => {
-      const bottom = Math.round(window.innerHeight - vv.height - vv.offsetTop)
-      setInset(bottom > 0 ? { bottom, maxHeight: Math.round(vv.height) } : null)
+      const hidden = window.innerHeight - vv.height
+      const bottom = Math.max(0, Math.round(hidden - vv.offsetTop))
+      // iOS 也會平移可視區，鍵盤仍開著時 bottom 可能已回到 0。手動縮放則保留使用者的視角。
+      setInset(hidden > 1 && (vv.scale ?? 1) <= 1 ? { bottom, maxHeight: Math.round(vv.height) } : null)
     }
     update()
     vv.addEventListener('resize', update)

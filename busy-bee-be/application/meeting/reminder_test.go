@@ -47,8 +47,17 @@ func (f *fakeReminderRepo) ListDueReminders(_ context.Context) ([]domainmeeting.
 	return f.due, nil
 }
 
-func (f *fakeReminderRepo) MarkReminded(_ context.Context, id uuid.UUID) error {
-	f.reminded = append(f.reminded, id)
+func (f *fakeReminderRepo) ClaimReminder(_ context.Context, m domainmeeting.Meeting) (*time.Time, error) {
+	if slices.Contains(f.reminded, m.ID) {
+		return nil, nil
+	}
+	f.reminded = append(f.reminded, m.ID)
+	now := time.Now()
+	return &now, nil
+}
+
+func (f *fakeReminderRepo) ReleaseReminder(_ context.Context, m domainmeeting.Meeting, _ time.Time) error {
+	f.reminded = slices.DeleteFunc(f.reminded, func(id uuid.UUID) bool { return id == m.ID })
 	return nil
 }
 
@@ -105,6 +114,7 @@ func TestReminder_SendsToAllUserSubsAndMarks(t *testing.T) {
 
 	uc.SweepOnce(context.Background())
 
+	uc.SweepOnce(context.Background())
 	if len(sender.sent) != 2 {
 		t.Errorf("sent = %v, want both endpoints", sender.sent)
 	}

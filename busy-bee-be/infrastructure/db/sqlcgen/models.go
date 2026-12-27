@@ -37,6 +37,15 @@ type Artifact struct {
 	CreatedAt    time.Time
 }
 
+type GenerationUsage struct {
+	UserID       uuid.UUID
+	MonthKey     string
+	Model        string
+	Requests     int64
+	InputTokens  int64
+	OutputTokens int64
+}
+
 type Meeting struct {
 	ID                 uuid.UUID
 	UserID             uuid.UUID

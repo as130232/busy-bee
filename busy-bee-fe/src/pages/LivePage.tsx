@@ -360,7 +360,7 @@ function LiveView({ state, session }: { state: SessionState; session: ReturnType
     </>
   )
   const ask = <LiveAskPanel state={state} session={session} />
-  const hasAudio = !state.noAudio && (
+  const hasAudio = !state.recordingInterrupted && !state.noAudio && (
     state.temporary
       ? state.remoteState === 'open' || state.localState === 'open'
       : (state.mode === 'tab' && !state.sourceEnded) || (!state.micDenied && !state.micEnded)
@@ -368,7 +368,7 @@ function LiveView({ state, session }: { state: SessionState; session: ReturnType
   const timer = (
     <span className="flex items-center gap-1.5 text-sm font-semibold tabular-nums">
       <span className={`size-2 rounded-full ${hasAudio ? 'motion-safe:animate-pulse' : ''} ${state.temporary ? 'bg-accent' : 'bg-rose-500'}`} />
-      {state.temporary ? '僅即時' : '錄音中'} {formatClock(elapsed)}
+      {state.temporary ? '僅即時' : state.recordingInterrupted ? '錄音中斷' : '錄音中'} {formatClock(elapsed)}
     </span>
   )
   const status = (
@@ -380,9 +380,10 @@ function LiveView({ state, session }: { state: SessionState; session: ReturnType
   )
   const notices = (
     <div role="status" className="flex shrink-0 flex-col gap-1 bg-amber-500/10 px-3 py-2 text-xs text-warning empty:hidden">
-      {state.liveDisabled && <Notice>本月即時辨識額度已用完。{!state.temporary && '錄音仍會繼續。'}</Notice>}
+      {state.recordingInterrupted && <Notice>錄音已中斷。請結束並上傳已錄部分，再開新會議繼續錄音。</Notice>}
+      {state.liveDisabled && <Notice>本月即時辨識額度已用完。{!state.temporary && !state.recordingInterrupted && '錄音仍會繼續。'}</Notice>}
       {(state.remoteState === 'failed' || state.localState === 'failed') && (
-        <Notice>部分即時辨識連線失敗。{!state.temporary && '錄音仍會繼續。'}</Notice>
+        <Notice>部分即時辨識連線失敗。{!state.temporary && !state.recordingInterrupted && '錄音仍會繼續。'}</Notice>
       )}
       {state.sourceEnded && !autoEnding && (
         <Notice>已停止分享{state.desktop ? '桌面' : '分頁'}。{state.micDenied || state.micEnded || (state.temporary && state.localState === 'off')
@@ -565,14 +566,16 @@ function LiveFinishing({ state, onRetry }: { state: SessionState; onRetry: () =>
         {state.phase === 'error' ? (
           <>
             <p className="m-0 text-sm text-danger">{state.error}</p>
-            {state.temporary
+            {state.temporary || state.recordingEmpty
               ? <Link to="/meetings" className="text-sm text-accent-fg">回紀錄列表</Link>
               : <p className="m-0 text-xs text-muted">{state.backupFailed
-                ? '沒有完整的本機備份，請留在此頁重試上傳。'
+                ? '無法確認本機備份完整，請留在此頁重試上傳。'
                 : '錄音已保存在這台裝置，重試或重新開啟 Busy Bee 後仍可上傳。'}</p>}
-            <button type="button" className="btn btn-primary" onClick={onRetry}>
-              {state.temporary ? '重試刪除' : '重試上傳'}
-            </button>
+            {!state.recordingEmpty && (
+              <button type="button" className="btn btn-primary" onClick={onRetry}>
+                {state.temporary ? '重試刪除' : '重試上傳'}
+              </button>
+            )}
           </>
         ) : (
           <>

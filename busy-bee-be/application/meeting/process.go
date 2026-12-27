@@ -15,6 +15,7 @@ import (
 	domainartifact "github.com/as130232/busy-bee/busy-bee-be/domain/artifact"
 	domainmeeting "github.com/as130232/busy-bee/busy-bee-be/domain/meeting"
 	domainmc "github.com/as130232/busy-bee/busy-bee-be/domain/meetingcontext"
+	"github.com/as130232/busy-bee/busy-bee-be/domain/user"
 )
 
 // artifactTypeActionItems：抽取階段以此類型的 artifact（原始 JSON）作為冪等標記，
@@ -121,6 +122,7 @@ func (uc *ProcessUC) Execute(ctx context.Context, meetingID uuid.UUID) error {
 		return fmt.Errorf("process get meeting: %w", err)
 	}
 
+	ctx = user.WithID(ctx, m.UserID)
 	switch m.Status {
 	case domainmeeting.StatusCompleted:
 		return nil // 冪等：已完成

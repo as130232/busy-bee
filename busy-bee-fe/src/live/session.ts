@@ -1,5 +1,6 @@
 // 即時會議 session（F-LIVE）：串起音訊來源、Deepgram 即時辨識、即時重點、會議中提問、
 // 錄音本機備份與結束上傳。不依賴 React（useLiveSession 以 useSyncExternalStore 訂閱），依賴皆可注入測試。
+import { AudioParts } from '../recording/audioParts'
 import type {
   addMeetingContextFile,
   addMeetingContextText,
@@ -83,6 +84,8 @@ export interface SessionState extends AssistantState {
   micError: string | null
   /** 錄音持續收不到任何聲音（分享的分頁沒聲音、麥克風無訊號或瀏覽器音訊未啟動）。 */
   noAudio: boolean
+  recordingInterrupted: boolean
+  recordingEmpty: boolean
   backupFailed: boolean
   /** 使用者停止分享 / Meet 分頁關閉。 */
   sourceEnded: boolean
@@ -195,6 +198,8 @@ const initialState: SessionState = {
   micReconnecting: false,
   micError: null,
   noAudio: false,
+  recordingInterrupted: false,
+  recordingEmpty: false,
   backupFailed: false,
   sourceEnded: false,
   contexts: [],
@@ -215,7 +220,11 @@ export class LiveSession {
   private recorder: MixedRecorder | null = null
   private assistant: LiveAssistant | null = null
   private transcribeMic = false
-  private memChunks: Blob[] = []
+  private audio = new AudioParts()
+  private backupWrites: Promise<void> = Promise.resolve()
+  private backupReady = false
+  private pendingAudioWrites = 0
+  private audioBackupFailed = false
   private mimeType = 'audio/webm'
   private scheduler: NotesScheduler | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
@@ -256,7 +265,7 @@ export class LiveSession {
     const mode = input.mode ?? 'tab'
     const temporary = input.temporary ?? false
     this.transcribeMic = mode === 'mic' || input.micTranscription
-    this.memChunks = []
+    this.audio = new AudioParts()
     this.set({ ...initialState, phase: 'starting', mode, temporary, language: input.language })
     const includeMic = !temporary || this.transcribeMic
     const source = this.deps.createSource(mode, includeMic, mode === 'tab' && input.systemAudio === true)
@@ -307,6 +316,7 @@ export class LiveSession {
     } catch (e) {
       await this.recorder?.stop()
       this.recorder = null
+      this.audio = new AudioParts()
       source.stop()
       this.source = null
       this.set({ phase: 'idle', error: message(e, '開始即時會議失敗') })
@@ -314,14 +324,14 @@ export class LiveSession {
     }
 
     this.assistant = new LiveAssistant(meetingId, this.deps.assist, (patch) => this.set(patch))
-    this.set({ phase: 'live', meetingId, startedAt, micDenied: source.micDenied ?? false, desktop: !!source.desktop })
     if (!temporary) {
-      const pending = this.memChunks.slice()
-      this.deps.store
+      this.backupWrites = this.deps.store
         .begin({ ownerId: this.deps.ownerId, meetingId, title: input.title, startedAt, mimeType: this.mimeType })
-        .then(() => Promise.all(pending.map((b) => this.deps.store.appendChunk(meetingId, b))))
-        .catch(() => this.set({ backupFailed: true }))
+        .then(() => { this.backupReady = true })
+        .catch(() => this.failAudioBackup())
+      for (const part of this.audio.parts()) this.queueChunk(meetingId, part)
     }
+    this.set({ phase: 'live', meetingId, startedAt, micDenied: source.micDenied ?? false, desktop: !!source.desktop })
 
     this.scheduler = new NotesScheduler({
       intervalMs: NOTES_INTERVAL_MS,
@@ -453,10 +463,39 @@ export class LiveSession {
   }
 
   private onChunk(blob: Blob): void {
-    this.memChunks.push(blob)
+    if (this.state.temporary || !blob.size) return
+    this.audio.append(blob)
     const id = this.state.meetingId
     if (!id) return // 紀錄建立前的資料，begin 完成後補寫
-    this.deps.store.appendChunk(id, blob).catch(() => this.set({ backupFailed: true }))
+    this.queueChunk(id, blob)
+  }
+
+  private failAudioBackup(): void {
+    this.audioBackupFailed = true
+    this.set({ backupFailed: true })
+  }
+
+  /** 包含建立紀錄前收到的片段。串行轉換、寫入，失敗時只保留可播放的連續前段。 */
+  private queueChunk(id: string, blob: Blob): void {
+    if (this.audioBackupFailed) return
+    this.pendingAudioWrites++
+    this.backupWrites = this.backupWrites.then(() => {
+      if (!this.audioBackupFailed) return this.deps.store.appendChunk(id, blob)
+    }).catch(() => this.failAudioBackup()).finally(() => { this.pendingAudioWrites-- })
+  }
+
+  flushAudio(): void {
+    if (!this.state.temporary) this.recorder?.flush?.()
+  }
+
+  resumeAudio(): void {
+    if (!this.isLive()) return
+    this.recorder?.resume?.()
+    this.captures.forEach((capture) => capture.resume?.())
+    if (!this.state.micEnded && this.source?.local?.getAudioTracks?.()[0]?.readyState === 'ended') {
+      this.onMicEnded()
+    }
+    this.checkSilence()
   }
 
   private pendingText(): string {
@@ -517,7 +556,13 @@ export class LiveSession {
 
   private saveNotes(): void {
     if (this.state.temporary || !this.state.meetingId || !this.isLive()) return
-    this.deps.store.saveNotes(this.state.meetingId, this.liveNotes()).catch(() => this.set({ backupFailed: true }))
+    const id = this.state.meetingId
+    // 初始化較慢時取實際寫入當下的快照，以免舊資料晚到而蓋掉新標記。
+    const write = () => this.deps.store.saveNotes(id, this.liveNotes()).catch(() => this.set({ backupFailed: true }))
+    if (this.backupReady) void write()
+    else this.backupWrites = this.backupWrites.then(() => {
+      if (this.backupReady) return write()
+    })
   }
 
   /** 會議中新增會前資料；完成後重開辨識套用新術語。 */
@@ -588,7 +633,11 @@ export class LiveSession {
 
   /** 錄音持續靜音時提醒使用者，並把瀏覽器端音訊狀態回報一次給後端日誌（排查用）。 */
   private checkSilence(): void {
-    const peak = this.recorder?.peak() ?? 0
+    if (!this.state.recordingInterrupted && !this.state.temporary && this.recorder?.interrupted?.()) {
+      this.set({ recordingInterrupted: true })
+    }
+    // iOS 中斷 AudioContext 後，分析器仍可能讀到中斷前的最後一幀。
+    const peak = this.recorder?.contextState() === 'running' ? this.recorder.peak() : 0
     const now = Date.now()
     if (peak >= SILENCE_PEAK) {
       this.lastSoundAt = now
@@ -676,7 +725,7 @@ export class LiveSession {
   }
 
   async retryUpload(): Promise<void> {
-    if (this.state.phase !== 'error') return
+    if (this.state.phase !== 'error' || this.state.recordingEmpty) return
     await this.finalize()
   }
 
@@ -694,15 +743,25 @@ export class LiveSession {
     }
     this.set({ phase: 'uploading', uploadPercent: 0, error: null })
     try {
+      const blob = new Blob(this.audio.parts(), { type: this.mimeType })
+      if (!blob.size) {
+        this.set({ phase: 'error', recordingEmpty: true, error: '沒有收到可上傳的錄音，請檢查麥克風並重新開始會議。' })
+        return
+      }
       const idToken = await this.deps.getIdToken()
       const { upload } = await this.deps.api.finishLive(idToken, id, this.liveNotes())
-      const blob = new Blob(this.memChunks, { type: this.mimeType })
       await this.deps.upload(upload.url, upload.headers, blob, (p) => this.set({ uploadPercent: p }))
       await this.deps.api.completeUpload(await this.deps.getIdToken(), id)
+      this.audio = new AudioParts()
+      await this.backupWrites
       await this.deps.store.remove(id).catch(() => {})
       this.set({ phase: 'done' })
     } catch (e) {
-      this.set({ phase: 'error', error: message(e, '上傳失敗，請重試') })
+      this.set({
+        phase: 'error',
+        error: message(e, '上傳失敗，請重試'),
+        backupFailed: this.state.backupFailed || this.pendingAudioWrites > 0,
+      })
     }
   }
 

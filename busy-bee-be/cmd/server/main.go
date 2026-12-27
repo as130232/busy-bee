@@ -92,7 +92,7 @@ func main() {
 	hub := ws.NewHub()
 	defer hub.Close()
 
-	llmClient, err := llm.NewGemini(ctx, cfg.Gemini.APIKey, cfg.Gemini.Model, llm.WithFallbackModel(cfg.Gemini.FallbackModel))
+	llmClient, err := llm.NewGemini(ctx, cfg.Gemini.APIKey, cfg.Gemini.Model, llm.WithFallbackModel(cfg.Gemini.FallbackModel), llm.WithUsage(userRepo))
 	if err != nil {
 		slog.Error("gemini init failed", "err", err)
 		os.Exit(1)
@@ -114,7 +114,7 @@ func main() {
 	// 會前資料（F-LIVE）：處理管線、AI 校正與即時會議共用
 	contextRepo := db.NewMeetingContextRepo(pool)
 	library := appmc.LibraryUC{Repo: meetingRepo, Contexts: contextRepo, Storage: audioStorage,
-		WithTx: func(ctx context.Context, fn func(appmc.AudioClaim) error) error {
+		WithTx: func(ctx context.Context, fn func(appmc.LibraryTx) error) error {
 			return db.WithMeetingTx(ctx, pool, func(r *db.MeetingRepo) error { return fn(r) })
 		},
 	}
@@ -180,10 +180,12 @@ func main() {
 		internalHandler = opshandler.NewHandler(reminderUC, cfg.Push.SweepSecret)
 	}
 
+	userHandler := userhandler.NewHandler(appuser.NewSyncUC(userRepo))
+	userHandler.Usage = appuser.UsageUC{Store: userRepo, Live: meetingRepo}
 	deps := httpserver.Deps{
 		Verifier:    verifier,
 		UserRepo:    userRepo,
-		UserHandler: userhandler.NewHandler(appuser.NewSyncUC(userRepo)),
+		UserHandler: userHandler,
 		CorrectionHandler: correctionhandler.NewHandler(
 			appcorrection.NewGetUC(meetingRepo, correctionRepo),
 			appcorrection.NewStartUC(meetingRepo, correctionRepo, correctionQueue),

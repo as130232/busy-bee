@@ -28,6 +28,18 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('一般錄音備份', () => {
+  it('跨批次救回時不會一次載入整場原始音訊', async () => {
+    const recording = startBackup(settings, 'audio/webm', vi.fn())
+    const chunks = Array.from({ length: 135 }, (_, n) => String(n) + ',')
+    for (const chunk of chunks) recording.append(new Blob([chunk]))
+    await recording.release()
+    const claimed = await claimDraft('alice', recording.draft.id)
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll')
+    expect(await (await claimed.file()).text()).toBe(chunks.join(''))
+    expect(getAll).not.toHaveBeenCalled()
+    await claimed.remove()
+  })
+
   it('寫入、還原、刪除皆限定登入者，依序組回原始格式和錄音設定', async () => {
     const recording = startBackup(settings, 'audio/mp4', vi.fn())
     recording.append(new Blob(['abc']))

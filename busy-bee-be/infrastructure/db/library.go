@@ -33,6 +33,10 @@ func (r *MeetingRepo) ReadLibrary(ctx context.Context, owner string) (mc.Library
 	return l, nil
 }
 
+func (r *MeetingRepo) LockLibrary(ctx context.Context, uid uuid.UUID) error {
+	return r.q.LockLibrary(ctx, uid)
+}
+
 func (r *MeetingRepo) SaveLibrary(ctx context.Context, owner string, l mc.Library) (mc.Library, error) {
 	uid, err := uuid.Parse(owner)
 	if err != nil {

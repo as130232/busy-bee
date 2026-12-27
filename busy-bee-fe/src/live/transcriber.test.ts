@@ -7,6 +7,7 @@ class FakeSocket implements SocketLike {
   static all: FakeSocket[] = []
   binaryType = ''
   readyState = 0
+  bufferedAmount = 0
   sent: (ArrayBuffer | string)[] = []
   onopen: (() => void) | null = null
   onmessage: ((e: { data: string }) => void) | null = null
@@ -119,6 +120,25 @@ describe('LiveTranscriber', () => {
     s.open()
     await vi.advanceTimersByTimeAsync(6000)
     expect(s.sent).toContain(JSON.stringify({ type: 'KeepAlive' }))
+  })
+
+  it('連線仍開著但傳送壅塞時限制緩衝，恢復後按順序補送最後 30 秒', async () => {
+    const { t, events } = make()
+    await t.start()
+    const socket = FakeSocket.all[0]
+    socket.open()
+    socket.bufferedAmount = 32000 * 30
+    const frames = Array.from({ length: 33 }, () => frame(32000))
+    frames.forEach((chunk) => t.push(chunk))
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(socket.sent).toHaveLength(0)
+    socket.bufferedAmount = 0
+    const last = frame(10)
+    t.push(last)
+    expect(events.gaps).toEqual([3])
+    expect(socket.sent).toHaveLength(31)
+    expect(socket.sent[0]).toBe(frames[3])
+    expect(socket.sent.at(-1)).toBe(last)
   })
 
   it('斷線後取新金鑰重連，期間音訊補送', async () => {

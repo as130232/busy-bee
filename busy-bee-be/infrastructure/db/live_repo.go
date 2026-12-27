@@ -26,7 +26,7 @@ func (r *MeetingRepo) CreateLive(ctx context.Context, m domainmeeting.Meeting) (
 		Language:      string(domainmeeting.ParseLanguage(string(m.Language))),
 	})
 	if err != nil {
-		return domainmeeting.Meeting{}, fmt.Errorf("db.CreateLiveMeeting: %w", err)
+		return domainmeeting.Meeting{}, mapNoRows(err, domainmeeting.ErrStatusConflict, "db.CreateLiveMeeting")
 	}
 	return toDomainMeeting(ctx, row), nil
 }

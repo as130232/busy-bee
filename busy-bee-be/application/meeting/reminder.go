@@ -40,16 +40,26 @@ func (uc *ReminderUC) sweepMeetings(ctx context.Context) {
 		return
 	}
 	for _, m := range due {
+		at, err := uc.meetings.ClaimReminder(ctx, m)
+		if err != nil {
+			slog.ErrorContext(ctx, "reminder.claim_failed", "meeting_id", m.ID, "err", err)
+			continue
+		}
+		if at == nil {
+			continue
+		}
 		msg := domainpush.Message{
 			Title: "會議提醒",
-			Body:  fmt.Sprintf("「%s」將於 %d 分鐘後開始", m.Title, m.RemindBeforeMin),
+			Body:  fmt.Sprintf("「%s」預定於 %s 開始（台灣時間）", m.Title, m.ScheduledAt.In(time.FixedZone("UTC+8", 8*3600)).Format("01/02 15:04")),
 			URL:   "/?record=1", // 深連結：前端據 record 參數高亮錄音鈕
 		}
 		if !uc.deliver(ctx, m.UserID, m.ID, msg) {
-			continue
-		}
-		if err := uc.meetings.MarkReminded(ctx, m.ID); err != nil {
-			slog.ErrorContext(ctx, "reminder.mark_failed", "meeting_id", m.ID, "err", err)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			err := uc.meetings.ReleaseReminder(cleanup, m, *at)
+			cancel()
+			if err != nil {
+				slog.ErrorContext(ctx, "reminder.release_failed", "meeting_id", m.ID, "err", err)
+			}
 			continue
 		}
 		slog.InfoContext(ctx, "reminder.sent", "meeting_id", m.ID)

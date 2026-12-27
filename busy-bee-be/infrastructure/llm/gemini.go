@@ -43,6 +43,7 @@ func buildPrompt(templatePath, transcript string) (string, error) {
 }
 
 type GeminiClient struct {
+	meter  usageWriter
 	client *genai.Client
 	model  string
 	// fallback 主模型回 404/NOT_FOUND（如 Preview 模型下架）時改用的模型；空字串代表不備援。
@@ -229,12 +230,12 @@ func generateConfig(model string) *genai.GenerateContentConfig {
 // generateContent 以主模型生成；主模型不存在（404/NOT_FOUND，如 Preview 下架）且有設定備援時改用備援模型。
 // 其他錯誤（含 429/5xx）原樣回傳，交由佇列 retry。jsonOut 時要求 application/json 輸出。
 func (c *GeminiClient) generateContent(ctx context.Context, label string, contents []*genai.Content, jsonOut bool) (*genai.GenerateContentResponse, error) {
-	resp, err := c.gen(ctx, c.model, contents, buildConfig(c.model, jsonOut))
+	resp, err := c.generateMetered(ctx, c.model, contents, jsonOut)
 	if err == nil || c.fallback == "" || c.fallback == c.model || !isModelNotFound(err) {
 		return resp, err
 	}
 	slog.WarnContext(ctx, "llm.model_fallback", "label", label, "model", c.model, "fallback", c.fallback, "err", err)
-	return c.gen(ctx, c.fallback, contents, buildConfig(c.fallback, jsonOut))
+	return c.generateMetered(ctx, c.fallback, contents, jsonOut)
 }
 
 // buildConfig 依模型組生成設定（thinking 等級見 generateConfig），jsonOut 時加上 JSON 輸出。

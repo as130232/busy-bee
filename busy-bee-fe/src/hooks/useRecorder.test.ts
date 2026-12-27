@@ -40,7 +40,7 @@ class FakeRecorder {
   }
 }
 
-let track: { stop: () => void; onmute: (() => void) | null }
+let track: { stop: () => void; onmute: (() => void) | null; onended?: () => void; muted?: boolean }
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -165,6 +165,49 @@ describe('useRecorder', () => {
 })
 
 describe('一般錄音可靠性', () => {
+  it('切到背景先要求一段，回前景時補偵測沒有 stop 事件的中斷', async () => {
+    const { result } = await startRecording()
+    const request = vi.spyOn(recorder(), 'requestData')
+    act(() => {
+      recorder().emit(4096)
+      window.dispatchEvent(new Event('pagehide'))
+      recorder().state = 'inactive'
+      window.dispatchEvent(new Event('pageshow'))
+      vi.advanceTimersByTime(5000)
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(result.current.phase).toBe('interrupted')
+    expect(result.current.elapsedSec).toBe(0)
+    await act(async () => { expect((await result.current.stop())?.size).toBe(4096) })
+  })
+
+  it('通話占用期間即使收到靜音片段也保留提醒，音軌結束後停止計時', async () => {
+    const { result } = await startRecording()
+    act(() => {
+      track.muted = true
+      track.onmute?.()
+      recorder().emit(4096)
+    })
+    expect(result.current.warning).toMatch(/通話/)
+    act(() => track.onended?.())
+    expect(result.current.phase).toBe('interrupted')
+    await act(async () => { expect((await result.current.stop())?.size).toBe(4096) })
+  })
+
+  it('結束時系統漏送 stop 仍能收尾，包含等候期間最後送達的音訊', async () => {
+    const { result } = await startRecording()
+    act(() => recorder().emit(4096))
+    recorder().stop = () => { recorder().state = 'inactive' }
+    await act(async () => {
+      const finished = result.current.stop()
+      recorder().emit(2048)
+      vi.advanceTimersByTime(3500)
+      expect((await finished)?.size).toBe(6144)
+    })
+    expect(track.stop).toHaveBeenCalled()
+    expect(result.current.phase).toBe('idle')
+  })
+
   it('頁面意外卸載時保留最後一段資料，回到錄音頁可救回完整檔案', async () => {
     vi.useRealTimers()
     Object.defineProperty(navigator, 'locks', {

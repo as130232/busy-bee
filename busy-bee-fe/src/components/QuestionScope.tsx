@@ -73,14 +73,14 @@ function ScopeSheet({ ids, onChange, onClose }: Omit<ScopeProps, 'disabled'> & {
     <Sheet onClose={onClose} className="max-h-[88dvh] overflow-y-auto">
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-base font-semibold">提問範圍</h2>
-        <button type="button" className="btn btn-ghost size-9 p-0" aria-label="關閉" onClick={onClose}><X className="size-4" /></button>
+        <button type="button" className="btn btn-ghost size-11 p-0" aria-label="關閉" onClick={onClose}><X className="size-4" /></button>
       </div>
       <p className="m-0 text-xs text-muted">從最近 100 場中篩選。更改篩選條件會全選符合的會議，套用新範圍會開始新對話。</p>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {!meetings && !error && <p role="status" className="text-sm text-muted">載入會議中…</p>}
       {meetings && (
         <>
-          <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2 text-xs [&>label]:min-w-0">
             <label>專案
               <select className="input mt-1 w-full" value={filters.project} onChange={(e) => changeFilter('project', e.target.value)}>
                 <option value="">所有專案</option>
@@ -100,7 +100,7 @@ function ScopeSheet({ ids, onChange, onClose }: Omit<ScopeProps, 'disabled'> & {
             <>
               <div className="flex items-center justify-between text-sm">
                 <span>已選 {checked.length} / {matches.length} 場</span>
-                <button type="button" className="btn btn-ghost h-9" onClick={() => setSelected(all ? [] : undefined)}>{all ? '取消全選' : '全選'}</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setSelected(all ? [] : undefined)}>{all ? '取消全選' : '全選'}</button>
               </div>
               <div className="max-h-[35dvh] min-h-20 divide-y divide-border overflow-y-auto">
                 {matches.map((m) => (

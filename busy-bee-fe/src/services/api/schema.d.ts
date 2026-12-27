@@ -82,6 +82,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本人本月 Gemini 生成用量與即時辨識秒數（台北月份） */
+        get: operations["monthlyUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/library": {
         parameters: {
             query?: never;
@@ -870,6 +887,24 @@ export interface components {
             notes: components["schemas"]["LiveSummary"];
             qa: components["schemas"]["LiveQA"][];
         };
+        MonthlyUsage: {
+            /** @example 2026-12 */
+            month: string;
+            /** Format: int64 */
+            liveSeconds: number;
+            models: {
+                model: string;
+                /** Format: int64 */
+                requests: number;
+                /** Format: int64 */
+                inputTokens: number;
+                /**
+                 * Format: int64
+                 * @description 含推理 token
+                 */
+                outputTokens: number;
+            }[];
+        };
         LiveUsage: {
             /** @description 本月（台灣時間）已用即時辨識分鐘 */
             usedMinutes: number;
@@ -1164,6 +1199,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    monthlyUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 僅包含開始統計後有用量回報的生成請求 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["MonthlyUsage"];
+                    };
                 };
             };
             401: components["responses"]["Unauthorized"];

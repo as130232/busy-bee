@@ -97,6 +97,7 @@ func NewEngine(cfg *config.Config, deps Deps) *gin.Engine {
 
 		// 需要 DB 用戶身分的路由再掛 ResolveUser
 		authed := v1.Group("", middleware.ResolveUser(deps.UserRepo))
+		authed.GET("/users/me/usage", deps.UserHandler.MonthlyUsage)
 		authed.POST("/meetings", deps.MeetingHandler.Create)
 		authed.POST("/meetings/import", deps.MeetingHandler.Import)
 		authed.GET("/meetings", deps.MeetingHandler.List)

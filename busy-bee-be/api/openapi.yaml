@@ -215,6 +215,23 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /api/v1/users/me/usage:
+    get:
+      tags: [users]
+      operationId: monthlyUsage
+      summary: 本人本月 Gemini 生成用量與即時辨識秒數（台北月份）
+      responses:
+        "200":
+          description: 僅包含開始統計後有用量回報的生成請求
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/MonthlyUsage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/users/me/library:
     get:
       tags: [users]
@@ -1811,6 +1828,22 @@ components:
         notes: { $ref: "#/components/schemas/LiveSummary" }
         qa: { type: array, items: { $ref: "#/components/schemas/LiveQA" } }
 
+    MonthlyUsage:
+      type: object
+      required: [month, liveSeconds, models]
+      properties:
+        month: { type: string, example: "2026-12" }
+        liveSeconds: { type: integer, format: int64 }
+        models:
+          type: array
+          items:
+            type: object
+            required: [model, requests, inputTokens, outputTokens]
+            properties:
+              model: { type: string }
+              requests: { type: integer, format: int64 }
+              inputTokens: { type: integer, format: int64 }
+              outputTokens: { type: integer, format: int64, description: 含推理 token }
     LiveUsage:
       type: object
       required: [usedMinutes, limitMinutes, overLimit]
