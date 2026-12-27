@@ -25,6 +25,7 @@ export type TranscriberState = 'connecting' | 'open' | 'reconnecting' | 'failed'
 export interface SocketLike {
   binaryType: string
   readyState: number
+  readonly bufferedAmount: number
   onopen: (() => void) | null
   onmessage: ((e: { data: string }) => void) | null
   onclose: (() => void) | null
@@ -69,6 +70,7 @@ export class LiveTranscriber {
   private failures = 0
   private lastSend = Date.now()
   private stopped = false
+  private connection = 0
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private keepAliveTimer: ReturnType<typeof setInterval> | undefined
   private readonly maxBufferBytes: number
@@ -83,14 +85,16 @@ export class LiveTranscriber {
   }
 
   async start(): Promise<void> {
+    if (this.stopped || this.keepAliveTimer) return
     this.keepAliveTimer = setInterval(() => this.keepAlive(), KEEPALIVE_CHECK_MS)
     await this.connect('connecting')
   }
 
-  /** 送一段 16-bit PCM；未連線時暫存。 */
+  /** 網路壅塞時 WebSocket 可能仍顯示 open。限制瀏覽器送出緩衝，再沿用斷線時的 30 秒佇列。 */
   push(frame: ArrayBuffer): void {
     if (this.stopped) return
-    if (this.ws?.readyState === 1) {
+    this.drainQueue()
+    if (this.ws?.readyState === 1 && this.ws.bufferedAmount < this.maxBufferBytes && !this.queue.length) {
       this.ws.send(frame)
       this.lastSend = Date.now()
       return
@@ -104,9 +108,25 @@ export class LiveTranscriber {
     }
   }
 
+  private drainQueue(): void {
+    const ws = this.ws
+    if (ws?.readyState !== 1 || ws.bufferedAmount >= this.maxBufferBytes) return
+    if (this.droppedBytes > 0) {
+      this.opts.onGap(Math.max(1, Math.round(this.droppedBytes / (this.opts.sampleRate * 2))))
+      this.droppedBytes = 0
+    }
+    while (this.queue.length && ws.bufferedAmount < this.maxBufferBytes) {
+      const frame = this.queue.shift()!
+      this.queuedBytes -= frame.byteLength
+      ws.send(frame)
+      this.lastSend = Date.now()
+    }
+  }
+
   /** 以新參數（如新增會前資料後的術語）重開連線；期間音訊暫存補送，不掉字。 */
   async reconnect(): Promise<void> {
-    if (this.stopped) return
+    if (this.stopped || !this.keepAliveTimer) return
+    clearTimeout(this.retryTimer)
     this.closeSocket()
     await this.connect('connecting')
   }
@@ -124,11 +144,13 @@ export class LiveTranscriber {
 
   private async connect(state: TranscriberState): Promise<void> {
     if (this.stopped) return
+    const attempt = ++this.connection
     this.opts.onState(state)
     let tok: TokenInfo
     try {
       tok = await this.opts.getToken()
     } catch (e) {
+      if (this.stopped || attempt !== this.connection) return
       if (e instanceof ApiError && e.errCode === 42902) {
         this.giveUp('quota')
         return
@@ -136,24 +158,26 @@ export class LiveTranscriber {
       this.scheduleRetry()
       return
     }
-    if (this.stopped) return
-    const ws = this.createSocket(buildListenURL(tok, this.opts.sampleRate), ['bearer', tok.accessToken])
+    if (this.stopped || attempt !== this.connection) return
+    let ws: SocketLike
+    try {
+      ws = this.createSocket(buildListenURL(tok, this.opts.sampleRate), ['bearer', tok.accessToken])
+    } catch {
+      this.scheduleRetry()
+      return
+    }
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     ws.onopen = () => {
       if (ws !== this.ws) return
       this.failures = 0
       this.opts.onState('open')
-      for (const f of this.queue) ws.send(f)
-      this.queue = []
-      this.queuedBytes = 0
       this.lastSend = Date.now()
-      if (this.droppedBytes > 0) {
-        this.opts.onGap(Math.round(this.droppedBytes / (this.opts.sampleRate * 2)))
-        this.droppedBytes = 0
-      }
+      this.drainQueue()
     }
-    ws.onmessage = (e) => this.handleMessage(e.data)
+    ws.onmessage = (e) => {
+      if (ws === this.ws && !this.stopped) this.handleMessage(e.data)
+    }
     ws.onerror = () => {
       /* 交給 onclose 處理重連 */
     }
@@ -203,6 +227,8 @@ export class LiveTranscriber {
 
   private keepAlive(): void {
     if (this.ws?.readyState !== 1) return
+    this.drainQueue()
+    if (this.ws.bufferedAmount >= this.maxBufferBytes) return
     if (Date.now() - this.lastSend >= KEEPALIVE_IDLE_MS) {
       this.ws.send(JSON.stringify({ type: 'KeepAlive' }))
       this.lastSend = Date.now()
@@ -215,6 +241,7 @@ export class LiveTranscriber {
     this.ws = null
     if (ws) {
       ws.onclose = null
+      ws.onmessage = null
       try {
         ws.close()
       } catch {

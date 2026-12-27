@@ -15,7 +15,7 @@ import (
 type Repository interface {
 	CreateLive(ctx context.Context, m meeting.Meeting) (meeting.Meeting, error)
 	// StartLiveFromScheduled scheduled → live；狀態不符回 meeting.ErrStatusConflict。
-	StartLiveFromScheduled(ctx context.Context, id, userID uuid.UUID, audioPath string) (meeting.Meeting, error)
+	StartLiveFromScheduled(ctx context.Context, id, userID uuid.UUID, audioPath, projectID string) (meeting.Meeting, error)
 	// AddLiveSeconds 累加即時辨識秒數；非 live 回 meeting.ErrStatusConflict。
 	AddLiveSeconds(ctx context.Context, id, userID uuid.UUID, seconds int) (meeting.Meeting, error)
 	SumLiveSecondsSince(ctx context.Context, userID uuid.UUID, since time.Time) (int64, error)

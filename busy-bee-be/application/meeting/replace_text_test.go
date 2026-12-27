@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -27,15 +28,16 @@ func (f *fakeReplaceRepo) UpdateTranscriptSegments(ctx context.Context, id, user
 	return m, err
 }
 
-func (f *fakeReplaceRepo) SaveSummary(_ context.Context, _, _ uuid.UUID, summary string) (domainmeeting.Meeting, error) {
-	f.savedSummary = &summary
-	f.meeting.Summary = summary
-	return f.meeting, nil
+func (f *fakeReplaceRepo) LockSummary(context.Context, uuid.UUID, uuid.UUID) (time.Time, error) {
+	return f.meeting.UpdatedAt, nil
 }
-
-func (f *fakeReplaceRepo) SaveSummarySections(_ context.Context, _, _ uuid.UUID, sections []domainmeeting.SummarySection) (domainmeeting.Meeting, error) {
-	f.savedSections = sections
-	f.meeting.SummarySections = sections
+func (f *fakeReplaceRepo) withTx(_ context.Context, fn func(ReplaceTx) error) error { return fn(f) }
+func (f *fakeReplaceRepo) ReplaceSummary(_ context.Context, _, _ uuid.UUID, _ time.Time, doc domainmeeting.SummaryDocument) (domainmeeting.Meeting, error) {
+	f.savedSummary = &doc.Summary
+	f.savedSections = doc.Sections
+	f.meeting.Summary = doc.Summary
+	f.meeting.SummarySections = doc.Sections
+	f.meeting.SummaryPins = doc.Pins
 	return f.meeting, nil
 }
 
@@ -79,7 +81,7 @@ func replaceFixture() (*fakeReplaceRepo, *fakeReplaceItems, uuid.UUID) {
 
 func TestReplaceText_TranscriptSummaryAndActionItems(t *testing.T) {
 	repo, items, itemID := replaceFixture()
-	uc := NewReplaceTextUC(repo, items, nil)
+	uc := NewReplaceTextUC(repo, items, nil, repo.withTx)
 
 	res, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: " DBA ", To: "DVA"}, IncludeSummary: true})
@@ -105,6 +107,9 @@ func TestReplaceText_TranscriptSummaryAndActionItems(t *testing.T) {
 	if repo.savedSummary == nil || *repo.savedSummary != "討論 DVA 報告" {
 		t.Errorf("summary = %v", repo.savedSummary)
 	}
+	if pins := res.Meeting.SummaryPins; len(pins) != 2 || pins[0] != "decisions" || pins[1] != domainmeeting.BriefPin {
+		t.Fatal(pins)
+	}
 	if p := repo.savedSections[0].Items[0]; p.Text != "DVA 下週交" || p.Heading != "DVA" {
 		t.Errorf("section item = %+v", p)
 	}
@@ -115,7 +120,7 @@ func TestReplaceText_TranscriptSummaryAndActionItems(t *testing.T) {
 
 func TestReplaceText_TranscriptOnly(t *testing.T) {
 	repo, items, _ := replaceFixture()
-	uc := NewReplaceTextUC(repo, items, nil)
+	uc := NewReplaceTextUC(repo, items, nil, repo.withTx)
 
 	res, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: "DBA", To: "DVA"}})
@@ -132,7 +137,7 @@ func TestReplaceText_TranscriptOnly(t *testing.T) {
 
 func TestReplaceText_DryRunCountsWithoutWriting(t *testing.T) {
 	repo, items, _ := replaceFixture()
-	uc := NewReplaceTextUC(repo, items, nil)
+	uc := NewReplaceTextUC(repo, items, nil, repo.withTx)
 
 	res, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: "DBA", To: "DVA"}, IncludeSummary: true, DryRun: true})
@@ -149,7 +154,7 @@ func TestReplaceText_DryRunCountsWithoutWriting(t *testing.T) {
 
 func TestReplaceText_NoMatchSkipsWrites(t *testing.T) {
 	repo, items, _ := replaceFixture()
-	uc := NewReplaceTextUC(repo, items, nil)
+	uc := NewReplaceTextUC(repo, items, nil, repo.withTx)
 
 	res, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: "XYZ", To: "ABC"}, IncludeSummary: true})
@@ -163,7 +168,7 @@ func TestReplaceText_NoMatchSkipsWrites(t *testing.T) {
 
 func TestReplaceText_InvalidRuleParamError(t *testing.T) {
 	repo, items, _ := replaceFixture()
-	uc := NewReplaceTextUC(repo, items, nil)
+	uc := NewReplaceTextUC(repo, items, nil, repo.withTx)
 	_, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: "DBA", To: " "}})
 	var ae *apperr.Error
@@ -175,7 +180,7 @@ func TestReplaceText_InvalidRuleParamError(t *testing.T) {
 func TestReplaceText_NotCompletedConflict(t *testing.T) {
 	repo, items, _ := replaceFixture()
 	repo.meeting.Status = domainmeeting.StatusAnalyzing
-	uc := NewReplaceTextUC(repo, items, nil)
+	uc := NewReplaceTextUC(repo, items, nil, repo.withTx)
 	_, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: "DBA", To: "DVA"}})
 	var ae *apperr.Error
@@ -189,7 +194,7 @@ func TestReplaceText_PlainTranscriptWithoutSegments(t *testing.T) {
 	repo := &fakeReplaceRepo{fakeSegmentRepo: fakeSegmentRepo{meeting: domainmeeting.Meeting{
 		Status: domainmeeting.StatusCompleted, Transcript: "DBA 報告 DBA",
 	}}}
-	uc := NewReplaceTextUC(repo, &fakeReplaceItems{}, nil)
+	uc := NewReplaceTextUC(repo, &fakeReplaceItems{}, nil, repo.withTx)
 	res, err := uc.Execute(context.Background(), uuid.New(), uuid.New(),
 		ReplaceTextInput{Rule: domainmeeting.ReplaceRule{From: "DBA", To: "DVA"}})
 	if err != nil || res.Counts.Transcript != 2 || repo.savedText != "DVA 報告 DVA" {

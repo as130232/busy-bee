@@ -3,6 +3,8 @@ package meeting
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +24,17 @@ func (f *fakeActionReminderRepo) ListDueReminders(_ context.Context) ([]domainac
 	return f.due, nil
 }
 
-func (f *fakeActionReminderRepo) MarkReminded(_ context.Context, id uuid.UUID) error {
-	f.reminded = append(f.reminded, id)
+func (f *fakeActionReminderRepo) ClaimReminder(_ context.Context, item domainactionitem.ActionItem) (*time.Time, error) {
+	if slices.Contains(f.reminded, item.ID) {
+		return nil, nil
+	}
+	f.reminded = append(f.reminded, item.ID)
+	t := time.Now()
+	return &t, nil
+}
+
+func (f *fakeActionReminderRepo) ReleaseReminder(_ context.Context, item domainactionitem.ActionItem, _ time.Time) error {
+	f.reminded = slices.DeleteFunc(f.reminded, func(id uuid.UUID) bool { return id == item.ID })
 	return nil
 }
 
@@ -36,8 +47,17 @@ func (f *fakeReminderRepo) ListDueReminders(_ context.Context) ([]domainmeeting.
 	return f.due, nil
 }
 
-func (f *fakeReminderRepo) MarkReminded(_ context.Context, id uuid.UUID) error {
-	f.reminded = append(f.reminded, id)
+func (f *fakeReminderRepo) ClaimReminder(_ context.Context, m domainmeeting.Meeting) (*time.Time, error) {
+	if slices.Contains(f.reminded, m.ID) {
+		return nil, nil
+	}
+	f.reminded = append(f.reminded, m.ID)
+	now := time.Now()
+	return &now, nil
+}
+
+func (f *fakeReminderRepo) ReleaseReminder(_ context.Context, m domainmeeting.Meeting, _ time.Time) error {
+	f.reminded = slices.DeleteFunc(f.reminded, func(id uuid.UUID) bool { return id == m.ID })
 	return nil
 }
 
@@ -94,6 +114,7 @@ func TestReminder_SendsToAllUserSubsAndMarks(t *testing.T) {
 
 	uc.SweepOnce(context.Background())
 
+	uc.SweepOnce(context.Background())
 	if len(sender.sent) != 2 {
 		t.Errorf("sent = %v, want both endpoints", sender.sent)
 	}
@@ -212,5 +233,24 @@ func TestReminder_TransientSendErrorDoesNotMark(t *testing.T) {
 
 	if len(repo.reminded) != 0 {
 		t.Error("transient failure should leave meeting unmarked for retry")
+	}
+}
+
+func TestReminder_EarlySendsOnceAndShowsActualDeadline(t *testing.T) {
+	userID := uuid.New()
+	deadline := time.Now().UTC().Add(23 * time.Hour)
+	item := domainactionitem.ActionItem{ID: uuid.New(), MeetingID: uuid.New(), UserID: userID, DueAt: &deadline, RemindBeforeMin: 1440, Description: "交付規格"}
+	repo := &fakeActionReminderRepo{due: []domainactionitem.PendingItem{{ActionItem: item}}}
+	pushRepo := &fakePushRepo{subs: map[uuid.UUID][]domainpush.Subscription{userID: {{Endpoint: "ep1", UserID: userID}}}}
+	sender := &fakeSender{}
+	uc := NewReminderUC(&fakeReminderRepo{}, pushRepo, sender, repo)
+	uc.SweepOnce(context.Background())
+	uc.SweepOnce(context.Background())
+	if len(sender.sent) != 1 || !strings.Contains(sender.lastMsg.Title, "提前") || !strings.Contains(sender.lastMsg.Body, deadline.Add(8*time.Hour).Format("01/02 15:04")) {
+		t.Fatalf("提前提醒錯誤：%v %+v", sender.sent, sender.lastMsg)
+	}
+	msg := actionReminderMessage(item, deadline.Add(time.Hour))
+	if !strings.Contains(msg.Body, "已於") || strings.Contains(msg.Title, "提前") {
+		t.Fatalf("補發提醒須明確顯示已到期：%+v", msg)
 	}
 }

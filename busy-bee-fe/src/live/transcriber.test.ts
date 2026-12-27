@@ -7,6 +7,7 @@ class FakeSocket implements SocketLike {
   static all: FakeSocket[] = []
   binaryType = ''
   readyState = 0
+  bufferedAmount = 0
   sent: (ArrayBuffer | string)[] = []
   onopen: (() => void) | null = null
   onmessage: ((e: { data: string }) => void) | null = null
@@ -121,6 +122,25 @@ describe('LiveTranscriber', () => {
     expect(s.sent).toContain(JSON.stringify({ type: 'KeepAlive' }))
   })
 
+  it('連線仍開著但傳送壅塞時限制緩衝，恢復後按順序補送最後 30 秒', async () => {
+    const { t, events } = make()
+    await t.start()
+    const socket = FakeSocket.all[0]
+    socket.open()
+    socket.bufferedAmount = 32000 * 30
+    const frames = Array.from({ length: 33 }, () => frame(32000))
+    frames.forEach((chunk) => t.push(chunk))
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(socket.sent).toHaveLength(0)
+    socket.bufferedAmount = 0
+    const last = frame(10)
+    t.push(last)
+    expect(events.gaps).toEqual([3])
+    expect(socket.sent).toHaveLength(31)
+    expect(socket.sent[0]).toBe(frames[3])
+    expect(socket.sent.at(-1)).toBe(last)
+  })
+
   it('斷線後取新金鑰重連，期間音訊補送', async () => {
     const { t, events, getToken } = make()
     await t.start()
@@ -188,4 +208,31 @@ describe('LiveTranscriber', () => {
     expect(s2.sent.map((d) => (d as ArrayBuffer).byteLength)).toEqual([5])
     expect(FakeSocket.all[0].readyState).toBe(3)
   })
+})
+
+it('手動重連淘汰等候中的舊請求，已關閉的連線不再回傳字幕', async () => {
+  const { t, getToken, events } = make()
+  let resolve!: (t: TokenInfo) => void
+  getToken.mockImplementationOnce(() => new Promise((accept) => { resolve = accept }))
+  const first = t.start()
+  await t.reconnect()
+  resolve(token)
+  await first
+  expect(FakeSocket.all).toHaveLength(1)
+  const socket = FakeSocket.all[0]
+  socket.open()
+  await t.reconnect()
+  socket.result('舊字幕', true)
+  expect(events.finals).toHaveLength(0)
+  t.stop()
+})
+
+it('手動重連取消原本的自動重試，避免多開辨識連線', async () => {
+  const { t } = make()
+  await t.start()
+  FakeSocket.all[0].drop()
+  await t.reconnect()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(FakeSocket.all).toHaveLength(2)
+  t.stop()
 })

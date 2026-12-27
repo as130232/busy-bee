@@ -16,6 +16,7 @@ import (
 	"github.com/as130232/busy-bee/busy-bee-be/domain/correction"
 	"github.com/as130232/busy-bee/busy-bee-be/domain/meeting"
 	domainmc "github.com/as130232/busy-bee/busy-bee-be/domain/meetingcontext"
+	"github.com/as130232/busy-bee/busy-bee-be/domain/user"
 )
 
 // failedMessage 使用者可見的失敗訊息；原始 cause 只進 log。
@@ -62,6 +63,7 @@ func (uc *ExecuteUC) Execute(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("correction get: %w", err)
 	}
+	ctx = user.WithID(ctx, c.UserID)
 	switch c.Status {
 	case correction.StatusCompleted, correction.StatusFailed, correction.StatusReverted:
 		return nil
@@ -110,9 +112,10 @@ func (uc *ExecuteUC) Execute(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
+	preserved := m.PreserveSummary(meeting.SummaryDocument{Summary: summary, Sections: sum.Sections})
 	if err := uc.d.Repo.ApplyResult(ctx, c, correction.Result{
 		Patches:         all,
-		SummarySections: sum.Sections, Summary: summary,
+		SummarySections: preserved.Sections, Summary: preserved.Summary,
 		DeleteItemIDs: plan.DeleteIDs, InsertItems: plan.Insert, InsertSortFrom: plan.InsertSortFrom,
 	}); err != nil {
 		return fmt.Errorf("correction apply: %w", err)

@@ -17,20 +17,22 @@ var _ domainlive.Repository = (*MeetingRepo)(nil)
 
 func (r *MeetingRepo) CreateLive(ctx context.Context, m domainmeeting.Meeting) (domainmeeting.Meeting, error) {
 	row, err := r.q.CreateLiveMeeting(ctx, sqlcgen.CreateLiveMeetingParams{
-		UserID:       m.UserID,
-		Title:        m.Title,
-		AudioGcsPath: m.AudioGCSPath,
-		Scenario:     string(domainmeeting.ParseScenario(string(m.Scenario))),
-		Language:     string(domainmeeting.ParseLanguage(string(m.Language))),
+		UserID:        m.UserID,
+		ProjectID:     m.ProjectID,
+		TemporaryLive: m.Temporary,
+		Title:         m.Title,
+		AudioGcsPath:  m.AudioGCSPath,
+		Scenario:      string(domainmeeting.ParseScenario(string(m.Scenario))),
+		Language:      string(domainmeeting.ParseLanguage(string(m.Language))),
 	})
 	if err != nil {
-		return domainmeeting.Meeting{}, fmt.Errorf("db.CreateLiveMeeting: %w", err)
+		return domainmeeting.Meeting{}, mapNoRows(err, domainmeeting.ErrStatusConflict, "db.CreateLiveMeeting")
 	}
 	return toDomainMeeting(ctx, row), nil
 }
 
-func (r *MeetingRepo) StartLiveFromScheduled(ctx context.Context, id, userID uuid.UUID, audioPath string) (domainmeeting.Meeting, error) {
-	row, err := r.q.StartLiveFromScheduled(ctx, sqlcgen.StartLiveFromScheduledParams{ID: id, UserID: userID, AudioGcsPath: audioPath})
+func (r *MeetingRepo) StartLiveFromScheduled(ctx context.Context, id, userID uuid.UUID, audioPath, projectID string) (domainmeeting.Meeting, error) {
+	row, err := r.q.StartLiveFromScheduled(ctx, sqlcgen.StartLiveFromScheduledParams{ID: id, UserID: userID, AudioGcsPath: audioPath, ProjectID: projectID})
 	if err != nil {
 		return domainmeeting.Meeting{}, mapNoRows(err, domainmeeting.ErrStatusConflict, "db.StartLiveFromScheduled")
 	}
@@ -46,7 +48,7 @@ func (r *MeetingRepo) AddLiveSeconds(ctx context.Context, id, userID uuid.UUID, 
 }
 
 func (r *MeetingRepo) SumLiveSecondsSince(ctx context.Context, userID uuid.UUID, since time.Time) (int64, error) {
-	total, err := r.q.SumLiveSecondsSince(ctx, sqlcgen.SumLiveSecondsSinceParams{UserID: userID, Since: &since})
+	total, err := r.q.SumLiveSecondsSince(ctx, sqlcgen.SumLiveSecondsSinceParams{UserID: userID, Since: since})
 	if err != nil {
 		return 0, fmt.Errorf("db.SumLiveSecondsSince: %w", err)
 	}

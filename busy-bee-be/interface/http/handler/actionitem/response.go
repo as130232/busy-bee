@@ -8,14 +8,16 @@ import (
 )
 
 type actionItemResponse struct {
-	ID          string     `json:"id"`
-	MeetingID   string     `json:"meetingId"`
-	Description string     `json:"description"`
-	Assignee    string     `json:"assignee"`
-	DueText     string     `json:"dueText"`
-	DueAt       *time.Time `json:"dueAt,omitempty"` // 解析後到期時點；供提醒/行事曆，無則省略
-	Done        bool       `json:"done"`
-	CreatedAt   time.Time  `json:"createdAt"`
+	ID              string     `json:"id"`
+	MeetingID       string     `json:"meetingId"`
+	Description     string     `json:"description"`
+	Assignee        string     `json:"assignee"`
+	DueText         string     `json:"dueText"`
+	DueAt           *time.Time `json:"dueAt,omitempty"` // 解析後到期時點；供提醒/行事曆，無則省略
+	RemindBeforeMin int        `json:"remindBeforeMin"`
+	RemindedAt      *time.Time `json:"remindedAt,omitempty"`
+	Done            bool       `json:"done"`
+	CreatedAt       time.Time  `json:"createdAt"`
 }
 
 type pendingActionItemResponse struct {
@@ -25,14 +27,16 @@ type pendingActionItemResponse struct {
 
 func toActionItemResponse(a domainactionitem.ActionItem) actionItemResponse {
 	return actionItemResponse{
-		ID:          a.ID.String(),
-		MeetingID:   a.MeetingID.String(),
-		Description: a.Description,
-		Assignee:    a.Assignee,
-		DueText:     a.DueText,
-		DueAt:       a.DueAt,
-		Done:        a.Done,
-		CreatedAt:   a.CreatedAt,
+		ID:              a.ID.String(),
+		MeetingID:       a.MeetingID.String(),
+		Description:     a.Description,
+		Assignee:        a.Assignee,
+		DueText:         a.DueText,
+		DueAt:           a.DueAt,
+		RemindBeforeMin: a.RemindBeforeMin,
+		RemindedAt:      a.RemindedAt,
+		Done:            a.Done,
+		CreatedAt:       a.CreatedAt,
 	}
 }
 

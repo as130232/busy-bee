@@ -29,9 +29,10 @@ const (
 const MaxAttempts = 2
 
 var (
-	ErrNotFound       = errors.New("correction: not found")
-	ErrStatusConflict = errors.New("correction: status conflict")
-	ErrActiveExists   = errors.New("correction: active correction exists")
+	ErrNotFound         = errors.New("correction: not found")
+	ErrStatusConflict   = errors.New("correction: status conflict")
+	ErrAudioUnavailable = errors.New("correction: audio unavailable")
+	ErrActiveExists     = errors.New("correction: active correction exists")
 	// ErrBadOutput 模型輸出無法解析；ExecuteUC 視為該段無修改（不重試、不扣額外費用）。
 	ErrBadOutput = errors.New("correction: bad model output")
 )
@@ -125,9 +126,9 @@ type Result struct {
 
 // Repository correction 存取；對使用者的讀取以 userID 過濾（worker 的 Get 以 correction ID 取用）。
 type Repository interface {
-	// CreateWithSnapshot 原子：計算 attempt、寫快照與使用者補充、insert queued。
+	// CreateWithSnapshot 原子：鎖定會議後讀取最新快照、計算 attempt、寫快照與使用者補充、insert queued。
 	// 已達 MaxAttempts 回 ErrStatusConflict；已有進行中回 ErrActiveExists。
-	CreateWithSnapshot(ctx context.Context, meetingID, userID uuid.UUID, snap Snapshot, g Guidance) (Correction, error)
+	CreateWithSnapshot(ctx context.Context, meetingID, userID uuid.UUID, g Guidance) (Correction, error)
 	Get(ctx context.Context, id uuid.UUID) (Correction, error)
 	GetLatestForMeeting(ctx context.Context, meetingID, userID uuid.UUID) (Correction, error)
 	CountForMeeting(ctx context.Context, meetingID, userID uuid.UUID) (int, error)

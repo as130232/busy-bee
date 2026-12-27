@@ -19,7 +19,8 @@ func TestRetry_FailedGoesBackToPendingAndEnqueues(t *testing.T) {
 		updateResult: domainmeeting.Meeting{ID: id, Status: domainmeeting.StatusPending},
 	}
 	q := &fakeQueue{}
-	uc := NewRetryUC(repo, q)
+	n := &fakeNotifier{}
+	uc := NewRetryUC(repo, q, n)
 
 	m, err := uc.Execute(context.Background(), userID, id)
 	if err != nil {
@@ -34,12 +35,16 @@ func TestRetry_FailedGoesBackToPendingAndEnqueues(t *testing.T) {
 	if q.enqueued != id {
 		t.Errorf("enqueued = %v, want %v", q.enqueued, id)
 	}
+	// 狀態變更須發布事件（AGENTS.md Worker 規範），其他裝置/分頁才會即時看到「排隊中」
+	if got := n.statuses(); len(got) != 1 || got[0] != domainmeeting.StatusPending {
+		t.Errorf("notified statuses = %v, want [pending]", got)
+	}
 }
 
 func TestRetry_NonFailedConflict(t *testing.T) {
 	id, userID := uuid.New(), uuid.New()
 	repo := &fakeRepo{getResult: domainmeeting.Meeting{ID: id, Status: domainmeeting.StatusCompleted}}
-	uc := NewRetryUC(repo, &fakeQueue{})
+	uc := NewRetryUC(repo, &fakeQueue{}, nil)
 
 	_, err := uc.Execute(context.Background(), userID, id)
 
@@ -51,7 +56,7 @@ func TestRetry_NonFailedConflict(t *testing.T) {
 
 func TestRetry_NotFoundMapped(t *testing.T) {
 	repo := &fakeRepo{getErr: domainmeeting.ErrNotFound}
-	uc := NewRetryUC(repo, &fakeQueue{})
+	uc := NewRetryUC(repo, &fakeQueue{}, nil)
 
 	_, err := uc.Execute(context.Background(), uuid.New(), uuid.New())
 

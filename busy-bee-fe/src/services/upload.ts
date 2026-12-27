@@ -1,5 +1,5 @@
-// 三段式直傳：建立會議 → PUT 音訊到 GCS（XHR，含進度）→ complete-upload
-import { completeUpload, createMeeting, type Language, type Meeting, type Scenario } from './api/client'
+// 建立會議 → 指定專案（選用）→ PUT 音訊到 GCS（XHR，含進度）→ complete-upload
+import { assignProject, completeUpload, createMeeting, deleteMeeting, type Language, type Meeting, type Scenario } from './api/client'
 
 /** 支援的音訊 MIME type；瀏覽器偵測不到時以副檔名 fallback */
 const extContentType: Record<string, string> = {
@@ -54,13 +54,26 @@ export async function uploadAudio(
   title: string,
   file: File,
   onProgress: (percent: number) => void,
-  { scenario = 'meeting', language = 'zh-TW' }: { scenario?: Scenario; language?: Language } = {},
+  { scenario = 'meeting', language = 'zh-TW', projectId }: { scenario?: Scenario; language?: Language; projectId?: string } = {},
 ): Promise<Meeting> {
   const contentType = resolveContentType(file)
   if (!contentType) throw new Error('不支援的音訊格式（支援 mp3 / m4a / webm / wav）')
   if (file.size > MAX_UPLOAD_BYTES) throw new Error('檔案超過 200MB，請壓縮或改用 mp3 / m4a 後再上傳')
 
   const { meeting, upload } = await createMeeting(idToken, { title, contentType, scenario, language })
+  if (projectId) {
+    try {
+      await assignProject(idToken, meeting.id, projectId)
+    } catch {
+      // 此時尚未上傳任何音訊。避免重試時留下這次剛建立的空紀錄。
+      try {
+        await deleteMeeting(idToken, meeting.id)
+      } catch {
+        throw new Error('指定專案失敗，音檔尚未上傳。請至紀錄列表確認是否留下空紀錄，再重試。')
+      }
+      throw new Error('指定專案失敗，音檔尚未上傳。請確認專案後重試。')
+    }
+  }
   await putWithProgress(upload.url, upload.headers, file, onProgress)
   const result = await completeUpload(idToken, meeting.id)
   return result.meeting

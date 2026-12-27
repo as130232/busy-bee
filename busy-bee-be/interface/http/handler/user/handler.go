@@ -2,6 +2,8 @@
 package user
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 
 	appuser "github.com/as130232/busy-bee/busy-bee-be/application/user"
@@ -13,6 +15,7 @@ import (
 
 type Handler struct {
 	syncUC *appuser.SyncUC
+	Usage  appuser.UsageUC
 }
 
 func NewHandler(syncUC *appuser.SyncUC) *Handler {
@@ -33,4 +36,13 @@ func (h *Handler) Sync(c *gin.Context) {
 		return
 	}
 	response.OK(c, toUserResponse(u))
+}
+
+func (h *Handler) MonthlyUsage(c *gin.Context) {
+	result, err := h.Usage.Execute(c.Request.Context(), time.Now())
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
 }

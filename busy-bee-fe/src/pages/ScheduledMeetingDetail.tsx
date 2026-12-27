@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { BellRing, CalendarClock, ChevronLeft, Pencil, Radio, Trash2 } from 'lucide-react'
 
 import { AppShell } from '../components/AppShell'
+import { MeetingTools } from '../components/MeetingTools'
 import { MeetingContextsSection } from '../components/MeetingContextsSection'
 import { isLiveSupported } from '../live/audio'
 import { ScheduleSheet } from '../components/ScheduleForm'
@@ -79,6 +80,7 @@ export function ScheduledMeetingDetail({
         </Link>
       )}
 
+      <MeetingTools meeting={meeting} onChanged={(projectId) => onChanged({ projectId })} />
       <MeetingContextsSection
         meetingId={meeting.id}
         hint="先放議程、規格等背景資料，即時會議時 AI 會參考，專有名詞也辨識得更準。"

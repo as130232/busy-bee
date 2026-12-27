@@ -23,19 +23,26 @@ func (fakeEmbedder) Embed(context.Context, string) ([]float32, error) { return [
 
 type fakeRetriever struct{ chunks []domainsearch.RetrievedChunk }
 
-func (r fakeRetriever) SearchSimilarForQA(context.Context, uuid.UUID, []float32, int) ([]domainsearch.RetrievedChunk, error) {
+func (r fakeRetriever) SearchSimilarForQA(context.Context, uuid.UUID, []float32, int, []uuid.UUID) ([]domainsearch.RetrievedChunk, error) {
 	return r.chunks, nil
 }
 
-type fakeCatalog struct{ meetings []domainmeeting.Meeting }
+type fakeCatalog struct {
+	segments map[uuid.UUID][]domainmeeting.TranscriptSegment
+	meetings []domainmeeting.Meeting
+}
 
-func (c fakeCatalog) ListForUser(context.Context, uuid.UUID, string) ([]domainmeeting.Meeting, error) {
+func (c fakeCatalog) ListQASegments(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID][]domainmeeting.TranscriptSegment, error) {
+	return c.segments, nil
+}
+
+func (c fakeCatalog) ListQACatalog(context.Context, uuid.UUID, []uuid.UUID, int32) ([]domainmeeting.Meeting, error) {
 	return c.meetings, nil
 }
 
 type fakeAnswerer struct{}
 
-func (fakeAnswerer) Answer(context.Context, string, []domainsearch.QASource, []domainsearch.MeetingBrief) (string, error) {
+func (fakeAnswerer) Answer(context.Context, string, []string, []domainsearch.QASource, []domainsearch.MeetingBrief) (string, error) {
 	return "定價採基本盤加人頭 [1]。", nil
 }
 
@@ -107,5 +114,35 @@ func TestAsk_InvalidBody400(t *testing.T) {
 	w := post(e, `not-json`)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", w.Code)
+	}
+}
+
+func TestAsk_ScopeAndHistoryValidation(t *testing.T) {
+	e := testRouter(nil)
+	for _, fields := range []string{
+		`"meetingIds":[]`, `"meetingIds":null`, `"meetingIds":["invalid"]`,
+		`"meetingIds":[` + strings.Repeat(`"`+uuid.NewString()+`",`, 100) + `"` + uuid.NewString() + `"]`,
+		`"history":["1","2","3","4","5"]`, `"history":["` + strings.Repeat("字", 1001) + `"]`,
+	} {
+		if w := post(e, `{"question":"追問",`+fields+`}`); w.Code != http.StatusBadRequest {
+			t.Errorf("範圍或歷史不合法應拒絕，收到 %d", w.Code)
+		}
+	}
+}
+
+func TestAsk_ExcludesOutOfScopeSources(t *testing.T) {
+	e := testRouter([]domainsearch.RetrievedChunk{{MeetingID: uuid.New(), Score: 1, Content: "其他會議"}})
+	w := post(e, `{"question":"追問","meetingIds":["`+uuid.NewString()+`"],"history":["舊問題"]}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"noMatch":true`) {
+		t.Fatalf("限定範圍不命中時不得查全部會議：%s", w.Body.String())
+	}
+}
+
+func TestSource_ZeroTimestamp(t *testing.T) {
+	zero := 0
+	r := toAnswerResponse(domainsearch.QAResult{Sources: []domainsearch.QASource{{StartMs: &zero}, {}}})
+	b, err := json.Marshal(r)
+	if err != nil || strings.Count(string(b), `"startMs":0`) != 1 {
+		t.Fatal(string(b), err)
 	}
 }

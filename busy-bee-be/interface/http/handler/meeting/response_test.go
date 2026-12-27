@@ -64,3 +64,17 @@ func TestToMeetingDetailResponse_LiveFields(t *testing.T) {
 		t.Errorf("非即時會議不應有 live 欄位：%+v", r)
 	}
 }
+
+func TestSummaryDetailOnlyLinksRealTranscriptPositions(t *testing.T) {
+	start, missing := 0, 501
+	now := time.Now()
+	response := toMeetingDetailResponse(domainmeeting.Meeting{
+		UpdatedAt: now, SummaryPins: []string{"topics"},
+		TranscriptSegments: []domainmeeting.TranscriptSegment{{Text: "原文", StartMs: 0}},
+		SummarySections:    []domainmeeting.SummarySection{{Items: []domainmeeting.SummaryPoint{{Text: "可定位", StartMs: &start}, {Text: "無來源", StartMs: &missing}}}},
+	})
+	items := response.SummarySections[0].Items
+	if items[0].StartMs == nil || *items[0].StartMs != 0 || items[1].StartMs != nil || !response.SummaryRevision.Equal(now) || len(response.SummaryPins) != 1 {
+		t.Fatal(response)
+	}
+}

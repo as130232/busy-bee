@@ -33,6 +33,9 @@ type fakeLive struct {
 	err      error
 }
 
+func (f *fakeLive) Assist(context.Context, uuid.UUID, uuid.UUID, domainlive.AssistInput) (string, error) {
+	return "draft", f.err
+}
 func (f *fakeLive) Start(_ context.Context, _ uuid.UUID, in applive.StartInput) (meeting.Meeting, error) {
 	f.startIn = in
 	return meeting.Meeting{ID: uuid.New(), Title: in.Title, Status: meeting.StatusLive}, f.err
@@ -90,7 +93,7 @@ func router(l *fakeLive, cs *fakeContexts, p *fakePrefs) *gin.Engine {
 	e.Use(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(domainuser.WithID(c.Request.Context(), uuid.New()))
 	})
-	NewHandler(l, cs, p, 1024).Register(e.Group(""))
+	NewHandler(l, cs, p, 1024, appmc.LibraryUC{}).Register(e.Group(""))
 	return e
 }
 

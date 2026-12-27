@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { LogOut, Monitor, Moon, Sun } from 'lucide-react'
 
+import { DiagnosticsPanel } from '../components/DiagnosticsPanel'
+import { UsagePanel } from '../components/UsagePanel'
+import { LibrarySettings } from '../components/LibrarySettings'
 import { LiveMicToggle } from '../components/LiveMicToggle'
 import { NotificationToggle } from '../components/NotificationToggle'
 import { useAuth } from '../hooks/useAuth'
@@ -15,7 +18,7 @@ const themeOptions: { value: ThemePref; label: string; Icon: typeof Sun }[] = [
 /** 設定分組：小標 + 卡片。 */
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex min-w-0 flex-col gap-2 wrap-anywhere">
       <h2 className="m-0 px-1 text-xs font-medium text-muted">{title}</h2>
       <div className="flex flex-col divide-y divide-border rounded-xl border border-border bg-surface [&>*]:p-4">
         {children}
@@ -53,6 +56,14 @@ export function SettingsPage() {
         <LiveMicToggle />
       </Group>
 
+      <Group title="專案、詞彙與音檔保存">
+        <LibrarySettings />
+      </Group>
+
+      {user && <Group title="本月 AI 用量">
+        <UsagePanel key={user.id} owner={user.id} />
+      </Group>}
+
       <Group title="外觀">
         <div role="radiogroup" aria-label="外觀主題" className="grid grid-cols-3 gap-1 rounded-lg bg-bg p-1">
           {themeOptions.map(({ value, label, Icon }) => {
@@ -64,7 +75,7 @@ export function SettingsPage() {
                 role="radio"
                 aria-checked={active}
                 onClick={() => setPref(value)}
-                className={`flex h-10 items-center justify-center gap-1.5 rounded-md text-sm font-medium transition outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
+                className={`flex min-h-11 items-center justify-center gap-1.5 rounded-md py-1 text-sm font-medium transition outline-none focus-visible:ring-2 focus-visible:ring-accent/50 max-[24rem]:flex-col ${
                   active ? 'bg-surface text-fg shadow-sm ring-1 ring-border' : 'text-muted hover:text-fg'
                 }`}
               >
@@ -74,6 +85,10 @@ export function SettingsPage() {
             )
           })}
         </div>
+      </Group>
+
+      <Group title="錯誤診斷">
+        <DiagnosticsPanel />
       </Group>
 
       <button type="button" className="btn btn-secondary text-danger hover:text-danger" onClick={() => void signOut()}>

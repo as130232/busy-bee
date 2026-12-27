@@ -60,13 +60,14 @@ export function ScheduleSheet({ editing, onClose, onSaved }: SheetProps) {
     <Sheet onClose={onClose} className="max-h-[85dvh] overflow-y-auto sm:max-h-[85dvh]">
       <div className="flex items-center justify-between">
           <h2 className="m-0 text-base font-semibold">{editing ? '編輯排程' : '排程會議提醒'}</h2>
-          <button type="button" className="btn btn-ghost size-9 px-0" aria-label="關閉" onClick={onClose}>
+          <button type="button" className="btn btn-ghost size-11 px-0" aria-label="關閉" onClick={onClose}>
             <X className="size-4" />
           </button>
         </div>
         <input
           className="input"
           type="text"
+          aria-label="會議標題"
           placeholder="標題"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -79,17 +80,21 @@ export function ScheduleSheet({ editing, onClose, onSaved }: SheetProps) {
             <LanguageSelect value={language} onChange={setLanguage} disabled={busy} />
           </div>
         )}
-        <input
-          className="input"
-          type="datetime-local"
-          value={at}
-          onChange={(e) => setAt(e.target.value)}
-        />
+        <label className="text-sm text-muted">
+          開始時間
+          <input
+            className="input mt-1"
+            type="datetime-local"
+            value={at}
+            onChange={(e) => setAt(e.target.value)}
+          />
+        </label>
         <label className="flex items-center gap-2 text-sm text-muted">
           提前
           <input
-            className="input h-9 w-16 px-2 text-center"
+            className="input w-20 px-2 text-center"
             type="number"
+            inputMode="numeric"
             min={1}
             max={1440}
             value={remind}

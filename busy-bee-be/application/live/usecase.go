@@ -62,6 +62,11 @@ type Deps struct {
 	Storage   UploadSigner
 	Tokens    domainlive.TokenIssuer
 	Assistant domainlive.Assistant
+	Advisor   domainlive.Advisor
+	Projects  interface {
+		CheckProject(context.Context, uuid.UUID, string) error
+		Vocabulary(context.Context, uuid.UUID, string) (string, error)
+	}
 	// Now 測試可替換；nil 時用 time.Now。
 	Now func() time.Time
 }
@@ -78,22 +83,25 @@ type Config struct {
 
 // UseCases 即時會議 use cases；共用依賴與每場呼叫冷卻狀態（in-process，ADR-010 單 instance）。
 type UseCases struct {
-	d     Deps
-	cfg   Config
-	notes *cooldown
-	ask   *cooldown
+	d                    Deps
+	cfg                  Config
+	advice, translations *cooldown
+	notes                *cooldown
+	ask                  *cooldown
 }
 
 func New(d Deps, cfg Config) *UseCases {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &UseCases{d: d, cfg: cfg, notes: newCooldown(notesCooldown), ask: newCooldown(askCooldown)}
+	return &UseCases{advice: newCooldown(2 * time.Second), translations: newCooldown(2 * time.Second), d: d, cfg: cfg, notes: newCooldown(notesCooldown), ask: newCooldown(askCooldown)}
 }
 
 // ---- Start ----
 
 type StartInput struct {
+	Temporary   bool
+	ProjectID   string
 	Title       string
 	Scenario    string
 	Language    string
@@ -113,11 +121,22 @@ func (uc *UseCases) Start(ctx context.Context, userID uuid.UUID, in StartInput) 
 	}
 	path := fmt.Sprintf("audio/%s/%s%s", userID, uuid.New(), ext)
 
+	if in.Temporary {
+		if in.ScheduledMeetingID != nil {
+			return meeting.Meeting{}, apperr.New(errcode.Param, "temporary")
+		}
+		path = ""
+	}
+	if in.ProjectID != "" {
+		if err := uc.d.Projects.CheckProject(ctx, userID, in.ProjectID); err != nil {
+			return meeting.Meeting{}, err
+		}
+	}
 	if in.ScheduledMeetingID != nil {
 		if _, err := uc.getMeeting(ctx, userID, *in.ScheduledMeetingID); err != nil {
 			return meeting.Meeting{}, err
 		}
-		m, err := uc.d.Repo.StartLiveFromScheduled(ctx, *in.ScheduledMeetingID, userID, path)
+		m, err := uc.d.Repo.StartLiveFromScheduled(ctx, *in.ScheduledMeetingID, userID, path, in.ProjectID)
 		if errors.Is(err, meeting.ErrStatusConflict) {
 			return meeting.Meeting{}, apperr.New(errcode.Conflict)
 		}
@@ -127,9 +146,12 @@ func (uc *UseCases) Start(ctx context.Context, userID uuid.UUID, in StartInput) 
 		return m, nil
 	}
 	m, err := uc.d.Repo.CreateLive(ctx, meeting.Meeting{
-		UserID: userID, Title: title, AudioGCSPath: path,
+		UserID: userID, Title: title, AudioGCSPath: path, ProjectID: in.ProjectID, Temporary: in.Temporary,
 		Scenario: meeting.ParseScenario(in.Scenario), Language: meeting.ParseLanguage(in.Language),
 	})
+	if errors.Is(err, meeting.ErrStatusConflict) {
+		return meeting.Meeting{}, apperr.New(errcode.Conflict)
+	}
 	if err != nil {
 		return meeting.Meeting{}, apperr.Wrap(err, errcode.Internal)
 	}
@@ -300,6 +322,8 @@ func (uc *UseCases) Finish(ctx context.Context, userID, meetingID uuid.UUID, not
 		return FinishOutput{}, err
 	}
 	switch {
+	case m.Temporary:
+		return FinishOutput{}, apperr.New(errcode.Conflict)
 	case m.Status == meeting.StatusLive:
 		if len(notes.QA) > maxStoredQA {
 			notes.QA = notes.QA[len(notes.QA)-maxStoredQA:]

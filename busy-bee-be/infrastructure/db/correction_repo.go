@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -32,15 +33,7 @@ func NewCorrectionRepo(pool *pgxpool.Pool) *CorrectionRepo {
 // pgUniqueViolation PostgreSQL unique_violation 錯誤碼。
 const pgUniqueViolation = "23505"
 
-func (r *CorrectionRepo) CreateWithSnapshot(ctx context.Context, meetingID, userID uuid.UUID, snap domaincorrection.Snapshot, g domaincorrection.Guidance) (domaincorrection.Correction, error) {
-	segJSON, err := json.Marshal(snap.Segments)
-	if err != nil {
-		return domaincorrection.Correction{}, fmt.Errorf("db.CreateCorrection marshal segments: %w", err)
-	}
-	secJSON, err := json.Marshal(snap.SummarySections)
-	if err != nil {
-		return domaincorrection.Correction{}, fmt.Errorf("db.CreateCorrection marshal sections: %w", err)
-	}
+func (r *CorrectionRepo) CreateWithSnapshot(ctx context.Context, meetingID, userID uuid.UUID, g domaincorrection.Guidance) (domaincorrection.Correction, error) {
 	guidanceJSON, err := json.Marshal(g)
 	if err != nil {
 		return domaincorrection.Correction{}, fmt.Errorf("db.CreateCorrection marshal guidance: %w", err)
@@ -48,6 +41,19 @@ func (r *CorrectionRepo) CreateWithSnapshot(ctx context.Context, meetingID, user
 	var out domaincorrection.Correction
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
+		if _, err := q.LockAudio(ctx, sqlcgen.LockAudioParams{ID: meetingID, UserID: userID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domaincorrection.ErrAudioUnavailable
+			}
+			return err
+		}
+		current, err := q.GetMeetingForUser(ctx, sqlcgen.GetMeetingForUserParams{ID: meetingID, UserID: userID})
+		if err != nil {
+			return err
+		}
+		if current.TemporaryLive || current.AudioDeleting || current.AudioGcsPath == "" || (current.AudioExpiresAt != nil && !current.AudioExpiresAt.After(time.Now())) {
+			return domaincorrection.ErrAudioUnavailable
+		}
 		n, err := q.CountCorrectionsForMeeting(ctx, sqlcgen.CountCorrectionsForMeetingParams{MeetingID: meetingID, UserID: userID})
 		if err != nil {
 			return fmt.Errorf("db.CreateCorrection count: %w", err)
@@ -57,8 +63,8 @@ func (r *CorrectionRepo) CreateWithSnapshot(ctx context.Context, meetingID, user
 		}
 		row, err := q.InsertCorrection(ctx, sqlcgen.InsertCorrectionParams{
 			MeetingID: meetingID, UserID: userID, Attempt: int32(n) + 1,
-			OriginalSegments: segJSON, OriginalTranscript: snap.Transcript,
-			OriginalSummarySections: secJSON, OriginalSummary: snap.Summary,
+			OriginalSegments: current.TranscriptSegments, OriginalTranscript: current.Transcript,
+			OriginalSummarySections: current.SummarySections, OriginalSummary: current.Summary,
 			Guidance: guidanceJSON,
 		})
 		if err != nil {

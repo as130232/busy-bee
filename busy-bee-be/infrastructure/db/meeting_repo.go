@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -219,10 +220,15 @@ func toDomainMeeting(ctx context.Context, row sqlcgen.Meeting) domainmeeting.Mee
 		unmarshalJSONB(ctx, row.ID, "liveNotes", row.LiveNotes, liveNotes)
 	}
 	return domainmeeting.Meeting{
+		SuggestedTitle:     row.SuggestedTitle,
+		Temporary:          row.TemporaryLive,
 		ID:                 row.ID,
 		UserID:             row.UserID,
 		Title:              row.Title,
 		AudioGCSPath:       row.AudioGcsPath,
+		ProjectID:          row.ProjectID,
+		AudioExpiresAt:     row.AudioExpiresAt,
+		AudioDeleting:      row.AudioDeleting,
 		SourceURL:          row.SourceUrl,
 		Tags:               row.Tags,
 		Status:             domainmeeting.Status(row.Status),
@@ -231,6 +237,7 @@ func toDomainMeeting(ctx context.Context, row sqlcgen.Meeting) domainmeeting.Mee
 		Transcript:         row.Transcript,
 		Summary:            row.Summary,
 		SummarySections:    sections,
+		SummaryPins:        row.SummaryPins,
 		TranscriptSegments: segments,
 		SpeakerNames:       speakerNames,
 		DurationSeconds:    int(row.DurationSeconds),
@@ -302,11 +309,21 @@ func (r *MeetingRepo) ListDueReminders(ctx context.Context) ([]domainmeeting.Mee
 	return out, nil
 }
 
-func (r *MeetingRepo) MarkReminded(ctx context.Context, id uuid.UUID) error {
-	if err := r.q.MarkMeetingReminded(ctx, id); err != nil {
-		return fmt.Errorf("db.MarkMeetingReminded: %w", err)
+func (r *MeetingRepo) ClaimReminder(ctx context.Context, m domainmeeting.Meeting) (*time.Time, error) {
+	at, err := r.q.ClaimMeetingReminder(ctx, sqlcgen.ClaimMeetingReminderParams{
+		ID: m.ID, UserID: m.UserID, ScheduledAt: m.ScheduledAt,
+		RemindBeforeMin: int32(m.RemindBeforeMin), Title: m.Title,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return nil
+	return at, err
+}
+
+func (r *MeetingRepo) ReleaseReminder(ctx context.Context, m domainmeeting.Meeting, claimedAt time.Time) error {
+	return r.q.ReleaseMeetingReminder(ctx, sqlcgen.ReleaseMeetingReminderParams{
+		ID: m.ID, UserID: m.UserID, RemindedAt: &claimedAt,
+	})
 }
 
 func (r *MeetingRepo) Rename(ctx context.Context, id, userID uuid.UUID, title string) (domainmeeting.Meeting, error) {

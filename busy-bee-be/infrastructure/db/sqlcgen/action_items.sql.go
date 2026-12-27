@@ -12,6 +12,36 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimActionItemReminder = `-- name: ClaimActionItemReminder :one
+UPDATE action_items
+SET reminded_at = now(), updated_at = now()
+WHERE id = $1 AND user_id = $2 AND NOT done AND reminded_at IS NULL
+  AND due_at = $3 AND remind_before_min = $4 AND description = $5
+  AND due_at <= now() + remind_before_min * interval '1 minute'
+RETURNING reminded_at
+`
+
+type ClaimActionItemReminderParams struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	DueAt           *time.Time
+	RemindBeforeMin int32
+	Description     string
+}
+
+func (q *Queries) ClaimActionItemReminder(ctx context.Context, arg ClaimActionItemReminderParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, claimActionItemReminder,
+		arg.ID,
+		arg.UserID,
+		arg.DueAt,
+		arg.RemindBeforeMin,
+		arg.Description,
+	)
+	var reminded_at *time.Time
+	err := row.Scan(&reminded_at)
+	return reminded_at, err
+}
+
 const deleteActionItem = `-- name: DeleteActionItem :execrows
 DELETE FROM action_items WHERE id = $1 AND user_id = $2
 `
@@ -61,7 +91,7 @@ func (q *Queries) DeleteReplaceableActionItem(ctx context.Context, arg DeleteRep
 const insertActionItem = `-- name: InsertActionItem :one
 INSERT INTO action_items (meeting_id, user_id, description, assignee, due_text, due_at, source, sort_order)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited
+RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited, remind_before_min
 `
 
 type InsertActionItemParams struct {
@@ -102,12 +132,13 @@ func (q *Queries) InsertActionItem(ctx context.Context, arg InsertActionItemPara
 		&i.RemindedAt,
 		&i.Source,
 		&i.Edited,
+		&i.RemindBeforeMin,
 	)
 	return i, err
 }
 
 const listActionItemsByMeeting = `-- name: ListActionItemsByMeeting :many
-SELECT id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited FROM action_items WHERE meeting_id = $1 ORDER BY sort_order, created_at
+SELECT id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited, remind_before_min FROM action_items WHERE meeting_id = $1 ORDER BY sort_order, created_at
 `
 
 func (q *Queries) ListActionItemsByMeeting(ctx context.Context, meetingID uuid.UUID) ([]ActionItem, error) {
@@ -134,6 +165,7 @@ func (q *Queries) ListActionItemsByMeeting(ctx context.Context, meetingID uuid.U
 			&i.RemindedAt,
 			&i.Source,
 			&i.Edited,
+			&i.RemindBeforeMin,
 		); err != nil {
 			return nil, err
 		}
@@ -146,34 +178,35 @@ func (q *Queries) ListActionItemsByMeeting(ctx context.Context, meetingID uuid.U
 }
 
 const listDueActionItemReminders = `-- name: ListDueActionItemReminders :many
-SELECT ai.id, ai.meeting_id, ai.user_id, ai.description, ai.assignee, ai.due_text, ai.done, ai.sort_order, ai.created_at, ai.updated_at, ai.due_at, ai.reminded_at, ai.source, ai.edited, m.title AS meeting_title
+SELECT ai.id, ai.meeting_id, ai.user_id, ai.description, ai.assignee, ai.due_text, ai.done, ai.sort_order, ai.created_at, ai.updated_at, ai.due_at, ai.reminded_at, ai.source, ai.edited, ai.remind_before_min, m.title AS meeting_title
 FROM action_items ai
-JOIN meetings m ON m.id = ai.meeting_id
+JOIN meetings m ON m.id = ai.meeting_id AND m.user_id = ai.user_id
 WHERE ai.done = false
   AND ai.reminded_at IS NULL
   AND ai.due_at IS NOT NULL
-  AND ai.due_at <= now()
+  AND ai.due_at <= now() + ai.remind_before_min * interval '1 minute'
   AND ai.due_at > now() - interval '2 days'
-ORDER BY ai.due_at
+ORDER BY ai.due_at - ai.remind_before_min * interval '1 minute'
 LIMIT 50
 `
 
 type ListDueActionItemRemindersRow struct {
-	ID           uuid.UUID
-	MeetingID    uuid.UUID
-	UserID       uuid.UUID
-	Description  string
-	Assignee     string
-	DueText      string
-	Done         bool
-	SortOrder    int32
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	DueAt        *time.Time
-	RemindedAt   *time.Time
-	Source       string
-	Edited       bool
-	MeetingTitle string
+	ID              uuid.UUID
+	MeetingID       uuid.UUID
+	UserID          uuid.UUID
+	Description     string
+	Assignee        string
+	DueText         string
+	Done            bool
+	SortOrder       int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DueAt           *time.Time
+	RemindedAt      *time.Time
+	Source          string
+	Edited          bool
+	RemindBeforeMin int32
+	MeetingTitle    string
 }
 
 func (q *Queries) ListDueActionItemReminders(ctx context.Context) ([]ListDueActionItemRemindersRow, error) {
@@ -200,6 +233,7 @@ func (q *Queries) ListDueActionItemReminders(ctx context.Context) ([]ListDueActi
 			&i.RemindedAt,
 			&i.Source,
 			&i.Edited,
+			&i.RemindBeforeMin,
 			&i.MeetingTitle,
 		); err != nil {
 			return nil, err
@@ -213,30 +247,31 @@ func (q *Queries) ListDueActionItemReminders(ctx context.Context) ([]ListDueActi
 }
 
 const listPendingActionItemsForUser = `-- name: ListPendingActionItemsForUser :many
-SELECT ai.id, ai.meeting_id, ai.user_id, ai.description, ai.assignee, ai.due_text, ai.done, ai.sort_order, ai.created_at, ai.updated_at, ai.due_at, ai.reminded_at, ai.source, ai.edited, m.title AS meeting_title
+SELECT ai.id, ai.meeting_id, ai.user_id, ai.description, ai.assignee, ai.due_text, ai.done, ai.sort_order, ai.created_at, ai.updated_at, ai.due_at, ai.reminded_at, ai.source, ai.edited, ai.remind_before_min, m.title AS meeting_title
 FROM action_items ai
-JOIN meetings m ON m.id = ai.meeting_id
+JOIN meetings m ON m.id = ai.meeting_id AND m.user_id = ai.user_id
 WHERE ai.user_id = $1 AND ai.done = false
 ORDER BY ai.created_at DESC
 LIMIT 100
 `
 
 type ListPendingActionItemsForUserRow struct {
-	ID           uuid.UUID
-	MeetingID    uuid.UUID
-	UserID       uuid.UUID
-	Description  string
-	Assignee     string
-	DueText      string
-	Done         bool
-	SortOrder    int32
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	DueAt        *time.Time
-	RemindedAt   *time.Time
-	Source       string
-	Edited       bool
-	MeetingTitle string
+	ID              uuid.UUID
+	MeetingID       uuid.UUID
+	UserID          uuid.UUID
+	Description     string
+	Assignee        string
+	DueText         string
+	Done            bool
+	SortOrder       int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DueAt           *time.Time
+	RemindedAt      *time.Time
+	Source          string
+	Edited          bool
+	RemindBeforeMin int32
+	MeetingTitle    string
 }
 
 func (q *Queries) ListPendingActionItemsForUser(ctx context.Context, userID uuid.UUID) ([]ListPendingActionItemsForUserRow, error) {
@@ -263,6 +298,7 @@ func (q *Queries) ListPendingActionItemsForUser(ctx context.Context, userID uuid
 			&i.RemindedAt,
 			&i.Source,
 			&i.Edited,
+			&i.RemindBeforeMin,
 			&i.MeetingTitle,
 		); err != nil {
 			return nil, err
@@ -275,12 +311,19 @@ func (q *Queries) ListPendingActionItemsForUser(ctx context.Context, userID uuid
 	return items, nil
 }
 
-const markActionItemReminded = `-- name: MarkActionItemReminded :exec
-UPDATE action_items SET reminded_at = now(), updated_at = now() WHERE id = $1
+const releaseActionItemReminder = `-- name: ReleaseActionItemReminder :exec
+UPDATE action_items SET reminded_at = NULL, updated_at = now()
+WHERE id = $1 AND user_id = $2 AND reminded_at = $3
 `
 
-func (q *Queries) MarkActionItemReminded(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markActionItemReminded, id)
+type ReleaseActionItemReminderParams struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	RemindedAt *time.Time
+}
+
+func (q *Queries) ReleaseActionItemReminder(ctx context.Context, arg ReleaseActionItemReminderParams) error {
+	_, err := q.db.Exec(ctx, releaseActionItemReminder, arg.ID, arg.UserID, arg.RemindedAt)
 	return err
 }
 
@@ -288,7 +331,7 @@ const setActionItemDone = `-- name: SetActionItemDone :one
 UPDATE action_items
 SET done = $3, updated_at = now()
 WHERE id = $1 AND user_id = $2
-RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited
+RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited, remind_before_min
 `
 
 type SetActionItemDoneParams struct {
@@ -315,6 +358,7 @@ func (q *Queries) SetActionItemDone(ctx context.Context, arg SetActionItemDonePa
 		&i.RemindedAt,
 		&i.Source,
 		&i.Edited,
+		&i.RemindBeforeMin,
 	)
 	return i, err
 }
@@ -323,7 +367,7 @@ const updateActionItemDescription = `-- name: UpdateActionItemDescription :one
 UPDATE action_items
 SET description = $3, edited = true, updated_at = now()
 WHERE id = $1 AND user_id = $2
-RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited
+RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited, remind_before_min
 `
 
 type UpdateActionItemDescriptionParams struct {
@@ -350,6 +394,53 @@ func (q *Queries) UpdateActionItemDescription(ctx context.Context, arg UpdateAct
 		&i.RemindedAt,
 		&i.Source,
 		&i.Edited,
+		&i.RemindBeforeMin,
+	)
+	return i, err
+}
+
+const updateActionItemReminder = `-- name: UpdateActionItemReminder :one
+UPDATE action_items
+SET due_at = $1::timestamptz,
+    remind_before_min = $2,
+    reminded_at = CASE WHEN due_at IS DISTINCT FROM $1::timestamptz THEN NULL ELSE reminded_at END,
+    edited = true, updated_at = now()
+WHERE id = $3 AND user_id = $4 AND NOT done
+RETURNING id, meeting_id, user_id, description, assignee, due_text, done, sort_order, created_at, updated_at, due_at, reminded_at, source, edited, remind_before_min
+`
+
+type UpdateActionItemReminderParams struct {
+	Deadline    time.Time
+	LeadMinutes int32
+	ID          uuid.UUID
+	UserID      uuid.UUID
+}
+
+// 變更提前量不重發；只有更改到期時間才建立新提醒。手動設定過的待辦在 AI 校正時保留。
+func (q *Queries) UpdateActionItemReminder(ctx context.Context, arg UpdateActionItemReminderParams) (ActionItem, error) {
+	row := q.db.QueryRow(ctx, updateActionItemReminder,
+		arg.Deadline,
+		arg.LeadMinutes,
+		arg.ID,
+		arg.UserID,
+	)
+	var i ActionItem
+	err := row.Scan(
+		&i.ID,
+		&i.MeetingID,
+		&i.UserID,
+		&i.Description,
+		&i.Assignee,
+		&i.DueText,
+		&i.Done,
+		&i.SortOrder,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DueAt,
+		&i.RemindedAt,
+		&i.Source,
+		&i.Edited,
+		&i.RemindBeforeMin,
 	)
 	return i, err
 }

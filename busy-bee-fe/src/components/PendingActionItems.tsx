@@ -56,7 +56,15 @@ export function PendingActionItems() {
       count={items.length}
       icon={<ListChecks className="size-4 text-accent" />}
     >
-      <ActionItemList items={items} onToggle={toggle} onRemove={remove} showMeeting />
+      <ActionItemList
+        items={items}
+        onToggle={toggle}
+        onRemove={remove}
+        onReminderChange={(updated) => setItems((prev) => prev.map((it) =>
+          it.id === updated.id ? { ...updated, meetingTitle: it.meetingTitle } : it,
+        ))}
+        showMeeting
+      />
     </CollapsibleSection>
   )
 }

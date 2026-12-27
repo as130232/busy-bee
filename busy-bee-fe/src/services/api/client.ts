@@ -299,6 +299,24 @@ export function toggleActionItem(
   )
 }
 
+/** 同時更新到期時間和這次推播的提前量。 */
+export function updateActionItemReminder(
+  idToken: string,
+  id: string,
+  dueAt: string,
+  remindBeforeMin: ActionItem['remindBeforeMin'],
+): Promise<{ actionItem: ActionItem }> {
+  return request<{ actionItem: ActionItem }>(
+    `/api/v1/action-items/${id}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dueAt, remindBeforeMin }),
+    },
+    idToken,
+  )
+}
+
 /** 刪除單筆待辦 */
 export function deleteActionItem(idToken: string, id: string): Promise<void> {
   return request<void>(`/api/v1/action-items/${id}`, { method: 'DELETE' }, idToken)
@@ -492,6 +510,7 @@ export interface QASource {
   meetingId: string
   title: string
   snippet: string
+  startMs?: number
 }
 
 export interface QAResult {
@@ -502,18 +521,81 @@ export interface QAResult {
   sources: QASource[]
 }
 
-/** 跨會議 RAG 問答（單次、無狀態）：依問題語意檢索本人全部會議並生成帶引用的答案 */
-export function askCrossMeetingQA(idToken: string, question: string): Promise<QAResult> {
+/** 省略 meetingIds 表示全部會議，顯式空陣列會由後端拒絕。 */
+export function askCrossMeetingQA(
+  idToken: string,
+  question: string,
+  options: { meetingIds?: string[]; history?: string[] } = {},
+): Promise<QAResult> {
   return request<QAResult>(
     '/api/v1/meetings/qa',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, ...options }),
     },
     idToken,
     LLM_REQUEST_TIMEOUT_MS,
   )
+}
+
+export type HistoryEntry = components['schemas']['HistoryEntry']
+
+export function projectHistory(idToken: string, id: string) {
+  return request<HistoryEntry[]>('/api/v1/users/me/projects/' + id + '/history', { method: 'GET' }, idToken)
+}
+
+export type SummaryDocument = components['schemas']['SummaryDocument']
+export type SummaryPrompt = components['schemas']['SummaryPrompt']
+export type SummaryVersion = components['schemas']['SummaryVersion']
+
+export function draftSummary(idToken: string, id: string, input: SummaryPrompt) {
+  return postJSON<SummaryDocument>('/api/v1/meetings/' + id + '/summary/draft', idToken, input, LLM_REQUEST_TIMEOUT_MS)
+}
+
+export function summaryHistory(idToken: string, id: string) {
+  return request<SummaryVersion[]>('/api/v1/meetings/' + id + '/summary/history', { method: 'GET' }, idToken)
+}
+
+export function saveSummary(idToken: string, id: string, input: components['schemas']['SummarySave']) {
+  return request<MeetingDetail>('/api/v1/meetings/' + id + '/summary', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }, idToken)
+}
+
+export type MonthlyUsage = components['schemas']['MonthlyUsage']
+
+export function getMonthlyUsage(idToken: string) {
+  return request<MonthlyUsage>('/api/v1/users/me/usage', { method: 'GET' }, idToken)
+}
+
+export type Library = components['schemas']['Library']
+export type Project = components['schemas']['Project']
+export type Term = components['schemas']['Term']
+export type AssistInput = components['schemas']['AssistInput']
+
+export function getLibrary(idToken: string) {
+  return request<Library>('/api/v1/users/me/library', { method: 'GET' }, idToken)
+}
+
+export function saveLibrary(idToken: string, value: Library) {
+  return request<Library>('/api/v1/users/me/library', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+  }, idToken)
+}
+
+export function assignProject(idToken: string, meetingId: string, projectId: string) {
+  return request<void>('/api/v1/meetings/' + meetingId + '/project', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId }),
+  }, idToken)
+}
+
+export function deleteAudio(idToken: string, meetingId: string) {
+  return request<void>('/api/v1/meetings/' + meetingId + '/audio', { method: 'DELETE' }, idToken)
+}
+
+export function requestAssist(idToken: string, meetingId: string, input: AssistInput) {
+  return postJSON<{ text: string }>('/api/v1/meetings/' + meetingId + '/assist', idToken, input, LLM_REQUEST_TIMEOUT_MS)
 }
 
 // ---- 即時會議（F-LIVE）----
@@ -551,6 +633,8 @@ export function startLiveMeeting(
     scenario: Scenario
     language: Language
     contentType: string
+    projectId?: string
+    temporary?: boolean
     scheduledMeetingId?: string
   },
 ): Promise<{ meeting: Meeting }> {

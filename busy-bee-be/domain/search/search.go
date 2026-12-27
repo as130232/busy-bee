@@ -46,6 +46,7 @@ type QASource struct {
 	MeetingID uuid.UUID
 	Title     string
 	Content   string
+	StartMs   *int // 能唯一對應逐字稿時才提供，零毫秒也有效。
 }
 
 // QAResult 跨會議 RAG 問答結果：答案（markdown，可含 [n] 引用標註）、
@@ -72,13 +73,13 @@ type Embedder interface {
 // QARetriever RAG 跨會議問答檢索 port（infrastructure/db 實作）。
 // 回傳 top-K 相近片段（不收斂、含標題），owner 過濾。與 ChunkRepository 分離以符合 ISP。
 type QARetriever interface {
-	SearchSimilarForQA(ctx context.Context, userID uuid.UUID, vec []float32, topK int) ([]RetrievedChunk, error)
+	SearchSimilarForQA(ctx context.Context, userID uuid.UUID, vec []float32, topK int, scope []uuid.UUID) ([]RetrievedChunk, error)
 }
 
 // Answerer 依問題、編號內容來源與會議清單生成帶引用的答案 port（infrastructure/llm 實作）。
 // sources 供內容型問題（以 [n] 標註），meetings 供列舉/時間型問題。
 type Answerer interface {
-	Answer(ctx context.Context, question string, sources []QASource, meetings []MeetingBrief) (string, error)
+	Answer(ctx context.Context, question string, history []string, sources []QASource, meetings []MeetingBrief) (string, error)
 }
 
 // ChunkRepository chunks 存取 port（infrastructure/db 實作）。

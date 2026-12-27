@@ -14,6 +14,7 @@ export type FileUploadState =
 export interface UseFileUploadOptions {
   scenario?: Scenario
   language?: Language
+  projectId?: string
   onUploaded?: (m: Meeting) => void
   /** 由檔案決定標題；未提供時取去副檔名的檔名（空則「未命名會議」）。 */
   titleFor?: (file: File) => string
@@ -30,7 +31,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
   optsRef.current = options
 
   const upload = useCallback(async (file: File) => {
-    const { scenario = 'meeting', language = 'zh-TW', onUploaded, titleFor } = optsRef.current
+    const { scenario = 'meeting', language = 'zh-TW', projectId, onUploaded, titleFor } = optsRef.current
     const fbUser = auth.currentUser
     if (!fbUser) return
     setState({ phase: 'uploading', percent: 0, file })
@@ -42,7 +43,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
         title,
         file,
         (percent) => setState({ phase: 'uploading', percent, file }),
-        { scenario, language },
+        { scenario, language, projectId },
       )
       setState({ phase: 'done', meeting })
       onUploaded?.(meeting)

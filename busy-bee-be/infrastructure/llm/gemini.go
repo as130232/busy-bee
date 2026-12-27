@@ -43,6 +43,7 @@ func buildPrompt(templatePath, transcript string) (string, error) {
 }
 
 type GeminiClient struct {
+	meter  usageWriter
 	client *genai.Client
 	model  string
 	// fallback 主模型回 404/NOT_FOUND（如 Preview 模型下架）時改用的模型；空字串代表不備援。
@@ -164,7 +165,7 @@ func (c *GeminiClient) Summarize(ctx context.Context, transcript string, scenari
 // sources 以「[n] 標題\n內容」注入 {{SOURCES}}（內容型問題，[n] 標註出處）；
 // meetings 以「- 日期｜標題：摘要」注入 {{MEETINGS}}（列舉/時間型問題）；
 // {{TODAY}}（UTC+8 今日）供模型判讀「這週/上週」；prompt 要求僅依資料作答、不杜撰。
-func (c *GeminiClient) Answer(ctx context.Context, question string, sources []domainsearch.QASource, meetings []domainsearch.MeetingBrief) (string, error) {
+func (c *GeminiClient) Answer(ctx context.Context, question string, history []string, sources []domainsearch.QASource, meetings []domainsearch.MeetingBrief) (string, error) {
 	raw, err := promptFS.ReadFile(promptCrossMeetingQA)
 	if err != nil {
 		return "", fmt.Errorf("llm.Answer read %s: %w", promptCrossMeetingQA, err)
@@ -184,10 +185,14 @@ func (c *GeminiClient) Answer(ctx context.Context, question string, sources []do
 	}
 
 	today := time.Now().UTC().Add(8 * time.Hour).Format("2006-01-02")
-	prompt := strings.ReplaceAll(string(raw), "{{SOURCES}}", orNone(srcB.String()))
-	prompt = strings.ReplaceAll(prompt, "{{MEETINGS}}", orNone(metB.String()))
-	prompt = strings.ReplaceAll(prompt, "{{QUESTION}}", question)
-	prompt = strings.ReplaceAll(prompt, "{{TODAY}}", today)
+	// 單次替換，逐字稿或對話裡的模板字串不可展開成其他資料。
+	prompt := strings.NewReplacer(
+		"{{SOURCES}}", orNone(srcB.String()),
+		"{{MEETINGS}}", orNone(metB.String()),
+		"{{HISTORY}}", orNone(strings.Join(history, "\n")),
+		"{{QUESTION}}", question,
+		"{{TODAY}}", today,
+	).Replace(string(raw))
 	return c.complete(ctx, promptCrossMeetingQA, prompt)
 }
 
@@ -225,12 +230,12 @@ func generateConfig(model string) *genai.GenerateContentConfig {
 // generateContent 以主模型生成；主模型不存在（404/NOT_FOUND，如 Preview 下架）且有設定備援時改用備援模型。
 // 其他錯誤（含 429/5xx）原樣回傳，交由佇列 retry。jsonOut 時要求 application/json 輸出。
 func (c *GeminiClient) generateContent(ctx context.Context, label string, contents []*genai.Content, jsonOut bool) (*genai.GenerateContentResponse, error) {
-	resp, err := c.gen(ctx, c.model, contents, buildConfig(c.model, jsonOut))
+	resp, err := c.generateMetered(ctx, c.model, contents, jsonOut)
 	if err == nil || c.fallback == "" || c.fallback == c.model || !isModelNotFound(err) {
 		return resp, err
 	}
 	slog.WarnContext(ctx, "llm.model_fallback", "label", label, "model", c.model, "fallback", c.fallback, "err", err)
-	return c.gen(ctx, c.fallback, contents, buildConfig(c.fallback, jsonOut))
+	return c.generateMetered(ctx, c.fallback, contents, jsonOut)
 }
 
 // buildConfig 依模型組生成設定（thinking 等級見 generateConfig），jsonOut 時加上 JSON 輸出。

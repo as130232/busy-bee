@@ -25,7 +25,6 @@ import (
 type fakeRepo struct {
 	mu          sync.Mutex
 	createErr   error
-	gotSnap     correction.Snapshot
 	gotGuidance correction.Guidance
 	created     correction.Correction
 	stored      map[uuid.UUID]correction.Correction
@@ -43,12 +42,12 @@ type fakeRepo struct {
 
 func newFakeRepo() *fakeRepo { return &fakeRepo{stored: map[uuid.UUID]correction.Correction{}} }
 
-func (f *fakeRepo) CreateWithSnapshot(_ context.Context, meetingID, userID uuid.UUID, snap correction.Snapshot, g correction.Guidance) (correction.Correction, error) {
+func (f *fakeRepo) CreateWithSnapshot(_ context.Context, meetingID, userID uuid.UUID, g correction.Guidance) (correction.Correction, error) {
 	if f.createErr != nil {
 		return correction.Correction{}, f.createErr
 	}
-	f.gotSnap, f.gotGuidance = snap, g
-	f.created = correction.Correction{ID: uuid.New(), MeetingID: meetingID, UserID: userID, Attempt: f.count + 1, Status: correction.StatusQueued, Original: snap, Guidance: g}
+	f.gotGuidance = g
+	f.created = correction.Correction{ID: uuid.New(), MeetingID: meetingID, UserID: userID, Attempt: f.count + 1, Status: correction.StatusQueued, Guidance: g}
 	return f.created, nil
 }
 func (f *fakeRepo) Get(_ context.Context, id uuid.UUID) (correction.Correction, error) {
@@ -274,9 +273,8 @@ func TestStart_SnapshotsAndEnqueues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if repo.gotSnap.Summary != "舊摘要" || repo.gotSnap.Transcript != m.Transcript ||
-		len(repo.gotSnap.Segments) != 1 || len(repo.gotSnap.SummarySections) != 1 {
-		t.Errorf("snapshot = %+v", repo.gotSnap)
+	if repo.created.MeetingID != mid || repo.created.UserID != uid {
+		t.Fatal("未使用當前會議與本人帳號建立快照")
 	}
 	if len(q.ids) != 1 || q.ids[0] != repo.created.ID {
 		t.Errorf("enqueued = %v", q.ids)
@@ -638,5 +636,17 @@ func TestMarkFailed_SetsFailedAndNotifies(t *testing.T) {
 	}
 	if len(f.notifier.events) != 1 || f.notifier.events[0].CorrectionStatus != "failed" {
 		t.Errorf("events = %+v", f.notifier.events)
+	}
+}
+
+func TestStart_RejectsExpiredAudioBeforeSweep(t *testing.T) {
+	m := completedMeeting()
+	expired := time.Now().Add(-time.Minute)
+	m.AudioExpiresAt = &expired
+	repo, q := newFakeRepo(), &fakeQueue{}
+	_, err := NewStartUC(&fakeMeetings{m: m}, repo, q).Execute(ctx, uid, mid, correction.Guidance{})
+	assertErrCode(t, err, errcode.CorrectionNotAllowed)
+	if len(q.ids) != 0 || repo.created.ID != uuid.Nil {
+		t.Fatal("過期音檔不應建立校正")
 	}
 }

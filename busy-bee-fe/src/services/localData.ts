@@ -5,6 +5,9 @@ export const QA_STORAGE_KEY = 'busybee.qa.last'
 export function clearLocalUserData(): void {
   try {
     localStorage.removeItem(QA_STORAGE_KEY)
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('bb:review:')) localStorage.removeItem(key)
+    }
   } catch {
     // localStorage 不可用（隱私模式等）時無資料可清
   }

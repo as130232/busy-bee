@@ -23,7 +23,9 @@ type ActionItem struct {
 	DueText     string
 	// DueAt 解析後的到期時點（供提醒/行事曆）；無法解析則為 nil。
 	DueAt *time.Time
-	// RemindedAt 已推播到期提醒的時間；nil 代表尚未提醒。
+	// RemindBeforeMin 到期前幾分鐘提醒，0 表示到期時。
+	RemindBeforeMin int
+	// RemindedAt 本次提醒的處理時間；nil 代表尚未處理。
 	RemindedAt *time.Time
 	Done       bool
 	// Source 來源：llm（AI 抽取）/ manual（使用者新增）。
@@ -88,11 +90,33 @@ type Repository interface {
 	Delete(ctx context.Context, id, userID uuid.UUID) error
 }
 
+// ReminderSettings 使用者可選的到期時間和單次推播提前量。
+type ReminderSettings struct {
+	DueAt     time.Time
+	BeforeMin int
+}
+
+func (r ReminderSettings) Valid(now time.Time) bool {
+	switch r.BeforeMin {
+	case 0, 60, 1440, 4320:
+		return r.DueAt.After(now)
+	default:
+		return false
+	}
+}
+
+type ReminderEditor interface {
+	UpdateReminder(ctx context.Context, id, userID uuid.UUID, settings ReminderSettings) (ActionItem, error)
+}
+
 // ReminderRepository 到期行動項提醒的存取 port（掃描式，比對 meeting.ReminderRepository）。
 type ReminderRepository interface {
-	// ListDueReminders 到期（due_at <= now）、未完成、未提醒過的行動項（過期太久不再提醒）。
+	// ListDueReminders 到達提醒時間、未完成且尚未提醒的行動項。
 	ListDueReminders(ctx context.Context) ([]PendingItem, error)
-	MarkReminded(ctx context.Context, id uuid.UUID) error
+	// ClaimReminder 原子標記本次提醒，設定已改或其他執行者先取走時回 nil。
+	ClaimReminder(ctx context.Context, item ActionItem) (*time.Time, error)
+	// ReleaseReminder 全部暫時失敗才取消標記，供下一輪重試。
+	ReleaseReminder(ctx context.Context, item ActionItem, claimedAt time.Time) error
 }
 
 // Extractor 逐字稿分析 port（Gemini 實作在 infrastructure/llm）：一次呼叫產出摘要 + 行動項。

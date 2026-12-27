@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Link2, Radio, Upload, X } from 'lucide-react'
 
@@ -10,6 +10,7 @@ import { scenarioThemes } from '../components/scenarioTheme'
 import { Sheet } from '../components/Sheet'
 import { UploadZone } from '../components/UploadZone'
 import { useShareImport } from '../hooks/useShareImport'
+import { guardNavigation } from '../hooks/recordingGuard'
 import { isLiveSupported } from '../live/audio'
 import type { Language, Scenario } from '../services/api/client'
 
@@ -23,7 +24,7 @@ function ActionButton({
 }: {
   icon: typeof Upload
   label: string
-  onClick: () => void
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void
 }) {
   return (
     <button
@@ -90,12 +91,19 @@ export function RecordPage() {
         />
       </div>
 
-      {/* 匯入捷徑：兩顆簡約按鈕，點擊彈出對應視窗 */}
-      <div className="flex items-center justify-center gap-3 pb-3">
+      <div className="flex flex-wrap items-center justify-center gap-2 pb-3">
         <ActionButton icon={Upload} label="上傳" onClick={() => setSheet('upload')} />
         <ActionButton icon={Link2} label="連結" onClick={() => setSheet('link')} />
-        {/* 即時會議只支援電腦版 Chrome（擷取 Meet 分頁聲音），其他環境不顯示 */}
-        {isLiveSupported() && <ActionButton icon={Radio} label="即時會議" onClick={() => navigate('/live')} />}
+        {isLiveSupported() && (
+          <ActionButton
+            icon={Radio}
+            label="即時會議"
+            onClick={(event) => {
+              guardNavigation(event)
+              if (!event.defaultPrevented) navigate('/live', { state: { language, scenario } })
+            }}
+          />
+        )}
       </div>
 
       {sheet === 'upload' && (

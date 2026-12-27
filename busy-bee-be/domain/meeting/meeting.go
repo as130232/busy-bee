@@ -147,11 +147,22 @@ type SummaryResult struct {
 	Title    string
 }
 
+// AudioAvailable 在排程尚未清除過期音檔時也禁止新簽發下載網址或開始校正。
+func (m Meeting) AudioAvailable(now time.Time) bool {
+	return !m.Temporary && !m.AudioDeleting && m.AudioGCSPath != "" &&
+		(m.AudioExpiresAt == nil || m.AudioExpiresAt.After(now))
+}
+
 type Meeting struct {
-	ID           uuid.UUID
-	UserID       uuid.UUID
-	Title        string
-	AudioGCSPath string
+	Temporary      bool
+	SuggestedTitle string
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Title          string
+	AudioGCSPath   string
+	ProjectID      string
+	AudioExpiresAt *time.Time
+	AudioDeleting  bool
 	// SourceURL 匯入來源（YouTube/Podcast/直接音檔連結）；非空表示音檔由 worker 抓取而非前端上傳。
 	SourceURL string
 	Status    Status
@@ -166,6 +177,7 @@ type Meeting struct {
 	Summary string
 	// SummarySections 依情境產生的結構化摘要區塊；未處理則為空。
 	SummarySections []SummarySection
+	SummaryPins     []string
 	// TranscriptSegments 分講者逐字稿；供應商支援 diarization 時填入，否則為空。
 	TranscriptSegments []TranscriptSegment
 	// SpeakerNames 講者代號 → 使用者自訂顯示名（如 {"A":"Ben"}）；限本場會議內。
@@ -241,5 +253,16 @@ type ManageRepository interface {
 type ReminderRepository interface {
 	// ListDueReminders 到達提醒時間且未提醒過的排程會議（過期 1 小時以上不再提醒）。
 	ListDueReminders(ctx context.Context) ([]Meeting, error)
-	MarkReminded(ctx context.Context, id uuid.UUID) error
+	ClaimReminder(ctx context.Context, m Meeting) (*time.Time, error)
+	ReleaseReminder(ctx context.Context, m Meeting, claimedAt time.Time) error
+}
+
+// HistoryEntry 只帶出追蹤決策用的摘要，不回傳音訊路徑或整份逐字稿。
+type HistoryEntry struct {
+	MeetingID string           `json:"meetingId"`
+	Date      time.Time        `json:"date"`
+	Title     string           `json:"title"`
+	Summary   string           `json:"summary"`
+	Sections  []SummarySection `json:"sections"`
+	Pending   []string         `json:"pending"`
 }

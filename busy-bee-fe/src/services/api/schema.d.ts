@@ -82,6 +82,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本人本月 Gemini 生成用量與即時辨識秒數（台北月份） */
+        get: operations["monthlyUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 取得本人的專案、詞彙和新錄音保存偏好 */
+        get: operations["getLibrary"];
+        /** 以目前版本儲存個人知識庫 */
+        put: operations["saveLibrary"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/projects/{projectId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 最近 30 場個人專案會議的決議、待確認事項與未完成待辦 */
+        get: operations["projectHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 變更本人的會議所屬專案，空字串代表移出 */
+        patch: operations["setMeetingProject"];
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 刪除本人已完成會議的錄音，保留文字 */
+        delete: operations["deleteAudio"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/summary/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 由已儲存的逐字稿預覽新摘要或局部重寫，不改任何會議資料 */
+        post: operations["draftSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/summary/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讀取最近 20 個被取代的摘要版本 */
+        get: operations["summaryHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 儲存摘要或套用已預覽的舊版本，保留逐字稿與所有待辦 */
+        put: operations["saveSummary"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meetings/{id}/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 本場即時輔助、選段翻譯、會後問答與文件草稿 */
+        post: operations["assistMeeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meetings/qa": {
         parameters: {
             query?: never;
@@ -581,7 +735,7 @@ export interface paths {
         delete: operations["deleteActionItem"];
         options?: never;
         head?: never;
-        /** 更新待辦（帶 description 改內容，帶 done 改完成狀態） */
+        /** 更新待辦內容、完成狀態或到期提醒（擇一） */
         patch: operations["updateActionItem"];
         trace?: never;
     };
@@ -589,6 +743,44 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        HistoryEntry: {
+            /** Format: uuid */
+            meetingId: string;
+            title: string;
+            /** Format: date-time */
+            date: string;
+            summary: string;
+            sections: components["schemas"]["SummarySection"][];
+            pending: string[];
+        };
+        Library: {
+            version: number;
+            templates?: {
+                name: string;
+                instruction: string;
+            }[];
+            terms: components["schemas"]["Term"][];
+            projects: components["schemas"]["Project"][];
+            /** @enum {string} */
+            retention: "keep" | "text" | "week" | "month";
+        };
+        Term: {
+            word: string;
+            alias: string;
+        };
+        Project: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            background: string;
+            terms: components["schemas"]["Term"][];
+        };
+        AssistInput: {
+            /** @enum {string} */
+            mode: "translate-zh" | "translate-en" | "reply" | "follow-up" | "risks" | "explain" | "reply-en" | "closing" | "coach" | "document" | "ask";
+            text: string;
+            instruction?: string;
+        };
         /** @description 統一 response envelope */
         Envelope: {
             /**
@@ -634,6 +826,11 @@ export interface components {
             language: "zh-TW" | "en-US" | "auto";
             /** @description 使用者自訂標籤（手動分類/篩選） */
             tags: string[];
+            projectId?: string;
+            suggestedTitle?: string;
+            audioDeleted?: boolean;
+            /** Format: date-time */
+            audioExpiresAt?: string;
             /** @description true 表示由貼連結匯入（非錄音/上傳） */
             imported: boolean;
             /** @description 一句話摘要（TL;DR），未處理則不出現 */
@@ -681,10 +878,37 @@ export interface components {
             startMs: number;
             /** @description 結束毫秒 */
             endMs: number;
+            /** @description 有辨識信心偏低的字詞 */
+            lowConfidence?: boolean;
             /** @description 使用者手動修正過（AI 校正不會覆蓋） */
             manuallyEdited: boolean;
             /** @description AI 校正前的文字；有值代表此段被 AI 校正修改過 */
             originalText?: string;
+        };
+        SummaryDocument: {
+            summary: string;
+            sections: components["schemas"]["SummarySection"][];
+            /** @description 再生成時保留的區塊 type 或 $summary（簡述） */
+            pins: string[];
+        };
+        SummaryVersion: {
+            /** Format: date-time */
+            archivedAt: string;
+            document: components["schemas"]["SummaryDocument"];
+        };
+        SummaryPrompt: {
+            /** Format: date-time */
+            revision: string;
+            instruction: string;
+            /** @description 省略表示整份 */
+            sectionIndex?: number;
+            /** @description 指定段落的單一重點 */
+            pointIndex?: number;
+        };
+        SummarySave: {
+            /** Format: date-time */
+            revision: string;
+            document: components["schemas"]["SummaryDocument"];
         };
         SummaryPoint: {
             /** @description 重點內容（純條列即內容，卡片則為說明） */
@@ -704,6 +928,9 @@ export interface components {
             items: components["schemas"]["SummaryPoint"][];
         };
         MeetingDetail: components["schemas"]["Meeting"] & {
+            /** Format: date-time */
+            summaryRevision?: string;
+            summaryPins?: string[];
             transcript: string;
             transcriptSegments: components["schemas"]["TranscriptSegment"][];
             /** @description 講者代號→顯示名，如 {"A":"Ben"} */
@@ -742,6 +969,24 @@ export interface components {
         LiveNotes: {
             notes: components["schemas"]["LiveSummary"];
             qa: components["schemas"]["LiveQA"][];
+        };
+        MonthlyUsage: {
+            /** @example 2026-12 */
+            month: string;
+            /** Format: int64 */
+            liveSeconds: number;
+            models: {
+                model: string;
+                /** Format: int64 */
+                requests: number;
+                /** Format: int64 */
+                inputTokens: number;
+                /**
+                 * Format: int64
+                 * @description 含推理 token
+                 */
+                outputTokens: number;
+            }[];
         };
         LiveUsage: {
             /** @description 本月（台灣時間）已用即時辨識分鐘 */
@@ -782,9 +1027,19 @@ export interface components {
             dueText: string;
             /**
              * Format: date-time
-             * @description 解析後到期時點（供提醒/行事曆）；無法解析時省略
+             * @description 到期時點（供提醒與行事曆），未設定時省略
              */
             dueAt?: string;
+            /**
+             * @description 到期前幾分鐘提醒，預設 0 代表到期當時
+             * @enum {integer}
+             */
+            remindBeforeMin: 0 | 60 | 1440 | 4320;
+            /**
+             * Format: date-time
+             * @description 本次提醒的處理時間，未處理則省略
+             */
+            remindedAt?: string;
             done: boolean;
             /** Format: date-time */
             createdAt: string;
@@ -794,6 +1049,17 @@ export interface components {
         };
     };
     responses: {
+        /** @description 個人資料 */
+        LibraryResult: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Envelope"] & {
+                    data?: components["schemas"]["Library"];
+                };
+            };
+        };
         /** @description 未帶有效 Firebase ID token（errCode 40101） */
         Unauthorized: {
             headers: {
@@ -1021,6 +1287,353 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    monthlyUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 僅包含開始統計後有用量回報的生成請求 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["MonthlyUsage"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["LibraryResult"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    saveLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Library"];
+            };
+        };
+        responses: {
+            200: components["responses"]["LibraryResult"];
+            /** @description 版本過舊，請重讀 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projectHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 專案歷史 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["HistoryEntry"][];
+                    };
+                };
+            };
+        };
+    };
+    setMeetingProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    projectId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 已更新 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 找不到該筆會議或專案 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 音檔已刪除 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 尚在處理或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    draftSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryPrompt"];
+            };
+        };
+        responses: {
+            /** @description 完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["SummaryDocument"];
+                    };
+                };
+            };
+            /** @description 格式錯誤或沒有可用的逐字稿 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description 找不到本人的會議 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 內容已更新、尚未完成或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 逐字稿超過 20 萬字 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 請稍後再試 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    summaryHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["SummaryVersion"][];
+                    };
+                };
+            };
+            /** @description 格式錯誤或沒有可用的逐字稿 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description 找不到本人的會議 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 內容已更新、尚未完成或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    saveSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummarySave"];
+            };
+        };
+        responses: {
+            /** @description 完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: components["schemas"]["MeetingDetail"];
+                    };
+                };
+            };
+            /** @description 格式錯誤或沒有可用的逐字稿 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description 找不到本人的會議 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 內容已更新、尚未完成或校正中 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistMeeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistInput"];
+            };
+        };
+        responses: {
+            /** @description 建議或草稿，不寫回會議 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"] & {
+                        data?: {
+                            text: string;
+                        };
+                    };
+                };
+            };
+            /** @description 輸入不合法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 每位使用者每兩秒一次，翻譯獨立計算 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     askCrossMeetingQA: {
         parameters: {
             query?: never;
@@ -1036,6 +1649,8 @@ export interface operations {
                      * @example 上週產品會議決定了什麼？
                      */
                     question: string;
+                    meetingIds?: string[];
+                    history?: string[];
                 };
             };
         };
@@ -1060,6 +1675,7 @@ export interface operations {
                                 title: string;
                                 /** @description 命中片段內容 */
                                 snippet: string;
+                                startMs?: number;
                             }[];
                         };
                     };
@@ -1825,6 +2441,13 @@ export interface operations {
                      * @enum {string}
                      */
                     contentType: "audio/webm" | "audio/mp4";
+                    /** Format: uuid */
+                    projectId?: string;
+                    /**
+                     * @description 僅即時會議，禁止排程與上傳，正常結束要刪除，超過一天無心跳將補清
+                     * @default false
+                     */
+                    temporary?: boolean;
                     /**
                      * Format: uuid
                      * @description 從此排程開始（沿用其會前資料）
@@ -2631,6 +3254,16 @@ export interface operations {
                     done?: boolean;
                     /** @description 待辦內容（擇一提供） */
                     description?: string;
+                    /**
+                     * Format: date-time
+                     * @description 未來的到期時間，與 remindBeforeMin 一起提供
+                     */
+                    dueAt?: string;
+                    /**
+                     * @description 到期當時或提前 1 小時、1 天、3 天提醒，同一次到期只提醒一次
+                     * @enum {integer}
+                     */
+                    remindBeforeMin?: 0 | 60 | 1440 | 4320;
                 };
             };
         };
@@ -2646,6 +3279,15 @@ export interface operations {
                             actionItem: components["schemas"]["ActionItem"];
                         };
                     };
+                };
+            };
+            /** @description 請擇一更新。設定提醒須提供未來的到期時間和支援的提前分鐘數。 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope"];
                 };
             };
             401: components["responses"]["Unauthorized"];

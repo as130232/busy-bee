@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import { AudioLines, ChevronLeft, ChevronRight, FileText, MoreHorizontal, Sparkles, Trash2, X } from 'lucide-react'
 
@@ -12,14 +12,20 @@ import { EditableMeetingTitle } from '../components/EditableMeetingTitle'
 import { ExportBar } from '../components/ExportBar'
 import { Loader } from '../components/Loader'
 import { MeetingTodoForm } from '../components/MeetingTodoForm'
+import { MeetingTools } from '../components/MeetingTools'
+import { MeetingAnalysis } from '../components/review/MeetingAnalysis'
+import { clearReview } from '../components/review/storage'
+import { parseTimeMs } from '../components/review/transcript'
 import { Sheet } from '../components/Sheet'
 import { StatusBadge } from '../components/StatusBadge'
 import { CorrectionPanel } from '../components/CorrectionPanel'
+import { SummaryEditor } from '../components/summary/SummaryEditor'
 import { SummarySections } from '../components/SummarySections'
 import { TagEditor } from '../components/TagEditor'
 import { TranscriptEditor } from '../components/TranscriptEditor'
 import { resolveSpeakerNames } from '../components/speakerColor'
 import { useMeetingDetail } from '../hooks/useMeetingDetail'
+import { useAuth } from '../hooks/useAuth'
 import { scenarioThemes } from '../components/scenarioTheme'
 import { scenarioLabels, type MeetingDetail } from '../services/api/client'
 import { LiveNotesSection } from '../components/LiveNotesSection'
@@ -27,7 +33,7 @@ import { MeetingContextsSection } from '../components/MeetingContextsSection'
 import { LiveUnfinishedDetail } from './LiveUnfinishedDetail'
 import { ScheduledMeetingDetail } from './ScheduledMeetingDetail'
 
-type Tab = 'summary' | 'prd' | 'tech_spec' | 'action_items' | 'transcript'
+type Tab = 'summary' | 'prd' | 'tech_spec' | 'action_items' | 'transcript' | 'analysis'
 
 const tabLabels: Record<Tab, string> = {
   summary: '摘要',
@@ -35,10 +41,11 @@ const tabLabels: Record<Tab, string> = {
   tech_spec: 'Tech Spec',
   action_items: '待辦',
   transcript: '逐字稿',
+  analysis: '分析',
 }
 
 // 核心頁籤一律顯示；PRD / Tech Spec 已改為選用，僅在對應 artifact 存在時才出現。
-const coreTabs: Tab[] = ['summary', 'transcript', 'action_items']
+const coreTabs: Tab[] = ['summary', 'transcript', 'action_items', 'analysis']
 const optionalDocTabs = ['prd', 'tech_spec'] as const satisfies readonly Tab[]
 
 // buildSummaryMarkdown 把 AI 摘要（TL;DR + 各區塊）組成 Markdown 供匯出；講者代號一併換成顯示名。
@@ -62,6 +69,15 @@ function buildSummaryMarkdown(meeting: MeetingDetail): string {
 
 export function MeetingDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const { user } = useAuth()
+  const [params] = useSearchParams()
+  const timeMs = parseTimeMs(params.get('t'))
+  if (!user || !id) return null
+  // 同一路由切換會議／帳號時先卸載舊畫面，避免沿用逐字稿、收藏或草稿。
+  return <MeetingDetailView key={`${user.id}:${id}:${timeMs}`} id={id} userId={user.id} timeMs={timeMs} />
+}
+
+function MeetingDetailView({ id, userId, timeMs }: { id: string, userId: string, timeMs: number | null }) {
   // AI 校正進行中：已完成的會議仍要訂閱狀態事件，才收得到校正完成通知
   const [correctionRunning, setCorrectionRunning] = useState(false)
   const {
@@ -72,25 +88,41 @@ export function MeetingDetailPage() {
     actionItems,
     setActionItems,
     error,
+    notice,
+    dismissNotice,
     retry,
     remove,
     toggleItem,
     editItem,
     removeItem,
   } = useMeetingDetail(id, correctionRunning)
-  const [tab, setTab] = useState<Tab>('summary')
+  const [tab, setTab] = useState<Tab>(timeMs === null ? 'summary' : 'transcript')
+  const [sourceMs, setSourceMs] = useState(timeMs)
   const [confirmDelete, setConfirmDelete] = useState(false)
   // 「⋯」選單與其子視窗：低頻動作（AI 校正、會前資料、刪除）收進這裡，讓內文更早出現。
   const [menu, setMenu] = useState<null | 'actions' | 'contexts' | 'audio'>(null)
   const [correctionSignal, setCorrectionSignal] = useState(0)
   const audioRef = useRef<HTMLAudioElement>(null)
 
+  // 由搜尋結果開啟時先定位，不自動播放。播放器非同步取得簽名網址。
+  useEffect(() => {
+    const audio = audioRef.current
+    if (timeMs === null || !audio) return
+    const position = () => {
+      const duration = Number.isFinite(audio.duration) ? audio.duration : meeting?.durationSeconds
+      audio.currentTime = Math.min(timeMs / 1000, duration || Infinity)
+    }
+    if (audio.readyState >= 1) position()
+    else audio.addEventListener('loadedmetadata', position, { once: true })
+    return () => audio.removeEventListener('loadedmetadata', position)
+  }, [timeMs, meeting?.durationSeconds, meeting?.audioDeleted])
+
   // 點逐字稿時間碼 → 音檔跳至該處並播放。
   const seekAudio = (seconds: number) => {
     const a = audioRef.current
     if (!a) return
     a.currentTime = seconds
-    void a.play()
+    void a.play().catch(() => {})
   }
 
   // speakerOrder 依逐字稿首次出現順序，供摘要卡片講者徽章配色（與逐字稿一致）。
@@ -102,9 +134,20 @@ export function MeetingDetailPage() {
   )
 
   if (error) {
+    // 主畫面 App 沒有瀏覽器返回鍵：一定要給回列表與重試的出口，否則只能強制關閉 App
     return (
       <AppShell hideTopBar>
-        <p className="py-10 text-center text-sm text-danger">{error}</p>
+        <div className="flex flex-col items-center gap-4 py-10">
+          <p className="m-0 text-center text-sm text-danger">{error}</p>
+          <div className="flex gap-2">
+            <Link to="/meetings" className="btn btn-secondary h-10">
+              回紀錄列表
+            </Link>
+            <button type="button" className="btn btn-primary h-10" onClick={() => void reload()}>
+              重新載入
+            </button>
+          </div>
+        </div>
       </AppShell>
     )
   }
@@ -122,7 +165,7 @@ export function MeetingDetailPage() {
   }
 
   if (meeting.status === 'scheduled') {
-    return <ScheduledMeetingDetail meeting={meeting} onChanged={(m) => setMeeting({ ...meeting, ...m })} />
+    return <ScheduledMeetingDetail meeting={meeting} onChanged={(m) => setMeeting((prev) => (prev ? { ...prev, ...m } : prev))} />
   }
 
   const artifactByType = new Map(artifacts.map((a) => [a.type, a]))
@@ -135,7 +178,7 @@ export function MeetingDetailPage() {
   const docContent =
     tab === 'transcript'
       ? meeting.transcript
-      : tab === 'summary' || tab === 'action_items'
+      : tab === 'summary' || tab === 'action_items' || tab === 'analysis'
         ? ''
         : (artifactByType.get(tab)?.content ?? '')
 
@@ -159,7 +202,8 @@ export function MeetingDetailPage() {
           <EditableMeetingTitle
             meetingId={meeting.id}
             title={meeting.title}
-            onRenamed={(title) => setMeeting({ ...meeting, title })}
+            // 用函式更新：PATCH 期間若收到狀態事件已重載，不會被舊的 meeting 物件蓋回去
+            onRenamed={(title) => setMeeting((m) => (m ? { ...m, title } : m))}
           />
           {/* 完成後不再顯示狀態（只在處理中/失敗等變化階段提示），版面更簡約 */}
           {meeting.status !== 'completed' && <StatusBadge status={meeting.status} />}
@@ -192,6 +236,7 @@ export function MeetingDetailPage() {
           )}
           <TagEditor meeting={meeting} onUpdated={setMeeting} />
         </div>
+        <MeetingTools meeting={meeting} onChanged={() => void reload()} />
       </div>
 
       {meeting.status === 'failed' && (
@@ -203,15 +248,16 @@ export function MeetingDetailPage() {
         </div>
       )}
 
-      <AudioPlayer meetingId={meeting.id} durationSeconds={meeting.durationSeconds} audioRef={audioRef} />
+      {!meeting.audioDeleted && <AudioPlayer meetingId={meeting.id} durationSeconds={meeting.durationSeconds} audioRef={audioRef} />}
 
       {/* 分頁列可橫向捲動（PRD/Tech Spec 出現時不擠），匯出動作貼在右側 */}
       <div className="sticky top-0 z-20 -mx-4 flex items-center gap-2 border-b border-border bg-bg/95 px-4 backdrop-blur">
-        <nav className="flex min-w-0 flex-1 gap-5 overflow-x-auto [scrollbar-width:none]">
+        <nav className="flex min-w-0 flex-1 gap-3 overflow-x-auto [scrollbar-width:none] sm:gap-5">
           {visibleTabs.map((t) => (
             <button
               key={t}
               type="button"
+              aria-current={tab === t ? 'page' : undefined}
               className={`-mb-px h-11 shrink-0 cursor-pointer border-b-2 text-sm font-medium whitespace-nowrap transition outline-none focus-visible:text-fg ${
                 tab === t ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
               }`}
@@ -226,16 +272,41 @@ export function MeetingDetailPage() {
         )}
       </div>
 
-      <CorrectionPanel
-        meeting={meeting}
-        onChanged={() => void reload()}
-        startSignal={correctionSignal}
-        onRunningChange={setCorrectionRunning}
-      />
+      {notice && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">
+          <span className="min-w-0 flex-1">{notice}</span>
+          <button type="button" className="btn btn-ghost size-8 shrink-0 px-0" aria-label="關閉提示" onClick={dismissNotice}>
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+
+      {!meeting.audioDeleted && (
+        <CorrectionPanel
+          meeting={meeting}
+          onChanged={() => void reload()}
+          startSignal={correctionSignal}
+          onRunningChange={setCorrectionRunning}
+        />
+      )}
 
       {meeting.liveNotes && <LiveNotesSection notes={meeting.liveNotes} />}
 
-      <article key={tab} className="animate-fade-in rounded-xl border border-border bg-surface px-5 py-4">
+      {/* 草稿只留在記憶體。切回摘要或逐字稿核對時，保留尚在編輯的內容。 */}
+      {meeting.status === 'completed' && (
+        <MeetingAnalysis
+          visible={tab === 'analysis'}
+          meeting={meeting}
+          userId={userId}
+          items={actionItems}
+          onSeek={meeting.audioDeleted ? undefined : seekAudio}
+        />
+      )}
+      {meeting.status === 'completed' && (
+        <SummaryEditor meeting={meeting} visible={tab === 'summary'} correctionRunning={correctionRunning}
+          onSaved={setMeeting} onReload={() => void reload()} />
+      )}
+      <article key={tab} hidden={tab === 'analysis' && meeting.status === 'completed'} className="animate-fade-in rounded-xl border border-border bg-surface px-5 py-4">
         {tab === 'summary' ? (
           hasSummary ? (
             <div>
@@ -251,7 +322,8 @@ export function MeetingDetailPage() {
                 speakerNames={meeting.speakerNames ?? {}}
                 speakerOrder={speakerOrder}
                 aiDividerBeforeType={meeting.scenario === 'idea' ? 'expansion' : undefined}
-                onSeek={seekAudio}
+                onSource={(ms) => { setSourceMs(ms); setTab('transcript') }}
+                onSeek={meeting.audioDeleted ? undefined : seekAudio}
               />
             </div>
           ) : (
@@ -273,6 +345,7 @@ export function MeetingDetailPage() {
                 onToggle={toggleItem}
                 onEdit={editItem}
                 onRemove={removeItem}
+                onReminderChange={(updated) => setActionItems((prev) => prev.map((it) => it.id === updated.id ? updated : it))}
                 speakerNames={meeting.speakerNames ?? {}}
                 speakerOrder={speakerOrder}
               />
@@ -280,16 +353,19 @@ export function MeetingDetailPage() {
           ) : (
             <p className="m-0 text-sm text-muted">處理完成後將顯示於此。</p>
           )
-        ) : tab === 'transcript' && meeting.transcriptSegments.length > 0 ? (
-          <TranscriptEditor meeting={meeting} onUpdated={setMeeting} onReplaced={() => void reload()} onSeek={seekAudio} />
+        ) : tab === 'transcript' && (meeting.transcriptSegments.length > 0 || meeting.transcript) ? (
+          <TranscriptEditor
+            meeting={meeting}
+            userId={userId}
+            timeMs={sourceMs}
+            onUpdated={setMeeting}
+            onReplaced={() => void reload()}
+            onSeek={meeting.audioDeleted ? undefined : seekAudio}
+          />
         ) : docContent ? (
-          tab === 'transcript' ? (
-            <p className="text-sm leading-7 whitespace-pre-wrap">{docContent}</p>
-          ) : (
-            <div className="prose prose-sm prose-zinc dark:prose-invert max-w-none prose-headings:font-semibold prose-h1:text-xl prose-h2:mt-6 prose-h2:border-b prose-h2:border-border prose-h2:pb-1.5 prose-h2:text-base">
-              <ReactMarkdown skipHtml>{docContent}</ReactMarkdown>
-            </div>
-          )
+          <div className="prose prose-sm prose-zinc dark:prose-invert max-w-none prose-headings:font-semibold prose-h1:text-xl prose-h2:mt-6 prose-h2:border-b prose-h2:border-border prose-h2:pb-1.5 prose-h2:text-base">
+            <ReactMarkdown skipHtml>{docContent}</ReactMarkdown>
+          </div>
         ) : (
           <p className="m-0 text-sm text-muted">
             {meeting.status === 'completed' ? '無內容' : '處理完成後將顯示於此。'}
@@ -303,7 +379,7 @@ export function MeetingDetailPage() {
       {menu === 'actions' && (
         <Sheet onClose={() => setMenu(null)}>
           <ul className="m-0 flex list-none flex-col p-0">
-            {meeting.status === 'completed' && (
+            {meeting.status === 'completed' && !meeting.audioDeleted && (
               <MenuItem
                 icon={<Sparkles className="size-5 text-accent" />}
                 label="AI 重新聽錄音校正"
@@ -314,7 +390,7 @@ export function MeetingDetailPage() {
                 }}
               />
             )}
-            {meeting.status !== 'pending' && (
+            {meeting.status !== 'pending' && !meeting.audioDeleted && (
               <MenuItem
                 icon={<AudioLines className="size-5 text-muted" />}
                 label="分享錄音檔"
@@ -341,7 +417,7 @@ export function MeetingDetailPage() {
         </Sheet>
       )}
 
-      {menu === 'audio' && (
+      {menu === 'audio' && !meeting.audioDeleted && (
         <AudioShareSheet meetingId={meeting.id} title={meeting.title} onClose={() => setMenu(null)} />
       )}
 
@@ -373,7 +449,10 @@ export function MeetingDetailPage() {
             <button
               type="button"
               className="btn btn-danger flex-1"
-              onClick={() => void remove().then((ok) => { if (!ok) setConfirmDelete(false) })}
+              onClick={() => void remove().then((ok) => {
+                if (ok) clearReview(userId, meeting.id)
+                else setConfirmDelete(false)
+              })}
             >
               刪除
             </button>

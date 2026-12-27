@@ -10,7 +10,8 @@ export function useLiveSession() {
   useEffect(() => () => session.dispose(), [session])
 
   // 會議進行中離開頁面 → 原生「資料未儲存」警告
-  const active = state.phase === 'live' || state.phase === 'finishing' || state.phase === 'uploading'
+  const active = state.phase === 'starting' || state.phase === 'live' || state.phase === 'finishing' ||
+    state.phase === 'uploading' || (state.phase === 'error' && !state.temporary && state.backupFailed)
   useEffect(() => {
     if (!active) return
     const warn = (e: BeforeUnloadEvent) => e.preventDefault()
@@ -18,20 +19,45 @@ export function useLiveSession() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [active])
 
-  // 會議中持有 Wake Lock，避免筆電螢幕休眠
+  useEffect(() => {
+    if (state.phase !== 'starting' && state.phase !== 'live') return
+    const flush = () => session.flushAudio()
+    const restore = () => session.resumeAudio()
+    const visibility = () => document.hidden ? flush() : restore()
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('pageshow', restore)
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('pageshow', restore)
+    }
+  }, [session, state.phase])
+
+  // 手機切回前景後重新取得 Wake Lock。瀏覽器會在分頁隱藏時自動釋放。
   useEffect(() => {
     if (state.phase !== 'live' || !('wakeLock' in navigator)) return
     let lock: WakeLockSentinel | null = null
     let cancelled = false
-    navigator.wakeLock.request('screen').then(
-      (l) => {
-        if (cancelled) void l.release().catch(() => {})
-        else lock = l
-      },
-      () => {},
-    )
+    let pending = false
+    const acquire = async () => {
+      if (document.hidden || pending || (lock && !lock.released)) return
+      pending = true
+      try {
+        const next = await navigator.wakeLock.request('screen')
+        if (cancelled) await next.release()
+        else lock = next
+      } catch {
+        // 瀏覽器省電模式可能拒絕，仍可繼續會議。
+      } finally {
+        pending = false
+      }
+    }
+    void acquire()
+    document.addEventListener('visibilitychange', acquire)
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', acquire)
       void lock?.release().catch(() => {})
     }
   }, [state.phase])

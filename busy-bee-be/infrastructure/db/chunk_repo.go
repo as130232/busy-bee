@@ -10,6 +10,8 @@ import (
 	pgv "github.com/pgvector/pgvector-go"
 
 	"github.com/as130232/busy-bee/busy-bee-be/domain/search"
+	"github.com/as130232/busy-bee/busy-bee-be/pkg/apperr"
+	"github.com/as130232/busy-bee/busy-bee-be/pkg/consts/errcode"
 )
 
 // ChunkRepo 以手寫 pgx + pgvector-go 實作 search.ChunkRepository。
@@ -87,25 +89,27 @@ func (r *ChunkRepo) SearchSimilar(ctx context.Context, userID uuid.UUID, vec []f
 
 // SearchSimilarForQA 回傳與 vec 最相近的 top-K 片段（不做 DISTINCT ON，允許同會議多片段），
 // JOIN meetings 帶回標題，owner 過濾。供 RAG 跨會議問答檢索。
-func (r *ChunkRepo) SearchSimilarForQA(ctx context.Context, userID uuid.UUID, vec []float32, topK int) ([]search.RetrievedChunk, error) {
+func (r *ChunkRepo) SearchSimilarForQA(ctx context.Context, userID uuid.UUID, vec []float32, topK int, scope []uuid.UUID) ([]search.RetrievedChunk, error) {
 	v := pgv.NewVector(vec)
+	// 依分數運算式排序，避免 HNSW 從全域近鄰事後過濾，漏掉指定範圍中的命中。
 	rows, err := r.pool.Query(ctx, `
 		SELECT c.meeting_id, m.title, c.chunk_index, c.content, 1 - (c.embedding <=> $2) AS score
 		FROM transcript_chunks c
-		JOIN meetings m ON m.id = c.meeting_id
+		JOIN meetings m ON m.id = c.meeting_id AND m.user_id = $1
 		WHERE c.user_id = $1
-		ORDER BY c.embedding <=> $2
+		  AND ($4::uuid[] IS NULL OR c.meeting_id = ANY($4::uuid[]))
+		ORDER BY score DESC, c.meeting_id, c.chunk_index
 		LIMIT $3`,
-		userID, v, topK)
+		userID, v, topK, scope)
 	if err != nil {
-		return nil, fmt.Errorf("db.chunk searchQA: %w", err)
+		return nil, apperr.Wrap(err, errcode.Internal)
 	}
 	defer rows.Close()
 	var out []search.RetrievedChunk
 	for rows.Next() {
 		var rc search.RetrievedChunk
 		if err := rows.Scan(&rc.MeetingID, &rc.Title, &rc.ChunkIndex, &rc.Content, &rc.Score); err != nil {
-			return nil, fmt.Errorf("db.chunk searchQA scan: %w", err)
+			return nil, apperr.Wrap(err, errcode.Internal)
 		}
 		out = append(out, rc)
 	}

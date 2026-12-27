@@ -10,6 +10,7 @@ import (
 
 // HandlerUCs Handler 依賴的 use cases。
 type HandlerUCs struct {
+	Summary        appmeeting.SummaryUC
 	Create         *appmeeting.CreateUC
 	Import         *appmeeting.ImportUC
 	CompleteUpload *appmeeting.CompleteUploadUC

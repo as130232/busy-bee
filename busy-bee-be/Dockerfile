@@ -2,7 +2,7 @@
 # --platform=$BUILDPLATFORM：編譯跑在建置機原生架構（Apple Silicon 上為 arm64），
 # 以 GOARCH 交叉編譯目標架構——避免 QEMU 模擬 Go 編譯器（會 panic）。
 # 基底映像釘 digest（多架構 index），避免同一個 tag 被換內容；由 Dependabot 開 PR 更新。
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETARCH
 # 建置資訊注入 /version（GIT_SHA=commit 短碼、BUILT_AT=建置時間 UTC）；未傳時保留程式預設 dev/unknown。
 ARG GIT_SHA=dev

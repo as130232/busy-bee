@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -111,5 +112,16 @@ func TestListUC_ScopesToRequestingUser(t *testing.T) {
 	}
 	if len(list) != 1 {
 		t.Errorf("got %d meetings, want 1", len(list))
+	}
+}
+
+func TestAudioURLUC_RejectsExpiredAudioBeforeSweep(t *testing.T) {
+	m := newProcessMeeting(domainmeeting.StatusCompleted, "t")
+	expired := time.Now().Add(-time.Second)
+	m.AudioExpiresAt = &expired
+	uc := NewAudioURLUC(&processFakeRepo{meeting: m}, &processFakeStorage{})
+	url, err := uc.Execute(context.Background(), m.UserID, m.ID)
+	if url != "" || meetingCodeOf(err) != errcode.NotFound {
+		t.Fatalf("已過期但未清除的音檔不應簽發網址：%v", err)
 	}
 }

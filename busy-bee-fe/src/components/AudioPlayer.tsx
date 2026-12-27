@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FastForward, Pause, Play, Rewind } from 'lucide-react'
 
@@ -6,8 +6,12 @@ import { getMeetingAudioURL } from '../services/api/client'
 import { useApiCall } from '../hooks/useApiCall'
 import { formatClock } from '../utils/format'
 
+/** 網址取得多久後出錯才視為過期而重抓（後端簽名 TTL 15 分鐘；剛取得就出錯代表別的問題，不重抓避免無限重試）。 */
+const URL_STALE_MS = 60 * 1000
+
 /** 音檔播放器：播放/暫停、±10 秒、可拖曳進度條。時長以後端 durationSeconds 為準
- *  （MediaRecorder 產生的 webm 常無 duration metadata）。 */
+ *  （MediaRecorder 產生的 webm 常無 duration metadata）。
+ *  簽名網址會過期：播放出錯且網址已取得一段時間 → 重新取得網址，並從原位置續播。 */
 export function AudioPlayer({
   meetingId,
   durationSeconds,
@@ -22,21 +26,47 @@ export function AudioPlayer({
   const [playing, setPlaying] = useState(false)
   const [cur, setCur] = useState(0)
   const call = useApiCall()
+  const fetchedAtRef = useRef(0)
+  // 使用者想播放中（play 事件後、pause 前）；重抓網址後據此決定是否續播
+  const wantPlayRef = useRef(false)
+  const resumeRef = useRef<{ time: number; play: boolean } | null>(null)
+  const activeRef = useRef(true)
 
-  useEffect(() => {
-    let active = true
-    void (async () => {
-      try {
-        const { url } = await call(getMeetingAudioURL, meetingId)
-        if (active) setUrl(url)
-      } catch {
-        if (active) setFailed(true)
-      }
-    })()
-    return () => {
-      active = false
+  const fetchURL = useCallback(async () => {
+    try {
+      const { url } = await call(getMeetingAudioURL, meetingId)
+      if (!activeRef.current) return
+      fetchedAtRef.current = Date.now()
+      setUrl(url)
+    } catch {
+      if (activeRef.current) setFailed(true)
     }
   }, [meetingId, call])
+
+  useEffect(() => {
+    activeRef.current = true
+    void fetchURL()
+    return () => {
+      activeRef.current = false
+    }
+  }, [fetchURL])
+
+  const onError = () => {
+    if (Date.now() - fetchedAtRef.current < URL_STALE_MS) return
+    const a = audioRef.current
+    resumeRef.current = { time: a?.currentTime ?? 0, play: wantPlayRef.current }
+    fetchedAtRef.current = Date.now() // 重抓期間再出錯不重複觸發
+    void fetchURL()
+  }
+
+  const onLoadedMetadata = () => {
+    const a = audioRef.current
+    const resume = resumeRef.current
+    if (!a || !resume) return
+    resumeRef.current = null
+    a.currentTime = resume.time
+    if (resume.play) void a.play().catch(() => {})
+  }
 
   if (failed) return null
 
@@ -67,9 +97,20 @@ export function AudioPlayer({
           src={url ?? undefined}
           preload="metadata"
           onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
+          onLoadedMetadata={onLoadedMetadata}
+          onError={onError}
+          onPlay={() => {
+            wantPlayRef.current = true
+            setPlaying(true)
+          }}
+          onPause={() => {
+            wantPlayRef.current = false
+            setPlaying(false)
+          }}
+          onEnded={() => {
+            wantPlayRef.current = false
+            setPlaying(false)
+          }}
         />
         <button
           type="button"

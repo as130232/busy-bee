@@ -6,6 +6,7 @@ import { BrandMark } from './BrandMark'
 import { tabs } from './navTabs'
 import { useAuth } from '../hooks/useAuth'
 import type { User as AppUser } from '../services/api/client'
+import { guardNavigation } from '../hooks/recordingGuard'
 
 /** 使用者頭像：有 Google 大頭貼顯示圖，否則退成名字首字，再退成使用者圖示。 */
 function Avatar({ user }: { user: AppUser | null }) {
@@ -55,8 +56,9 @@ export function TopBar() {
         )}
         <Link
           to="/settings"
+          onClick={guardNavigation}
           aria-label="設定"
-          className="ml-auto flex size-9 items-center justify-center rounded-full ring-1 ring-border transition hover:ring-accent/50 active:scale-95"
+          className="ml-auto flex size-11 items-center justify-center rounded-full ring-1 ring-border transition hover:ring-accent/50 active:scale-95"
         >
           <Avatar user={user} />
         </Link>
