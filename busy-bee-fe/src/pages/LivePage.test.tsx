@@ -22,6 +22,7 @@ const session = {
   ask: vi.fn(),
   suggest: vi.fn(),
   setTranslation: vi.fn(),
+  setLanguage: vi.fn(),
 }
 
 function setup(overrides: Partial<SessionState> = {}, path = '/live') {
@@ -94,8 +95,13 @@ describe('LivePage', () => {
     fireEvent.change(screen.getByLabelText('會議中提問'), { target: { value: '幾點？' } })
     fireEvent.click(screen.getByRole('button', { name: '送出提問' }))
     expect(session.ask).toHaveBeenCalledWith('幾點？')
-    fireEvent.click(screen.getByRole('button', { name: '英文回答' }))
-    expect(session.suggest).toHaveBeenCalledWith('reply-en')
+    expect(screen.queryByRole('button', { name: '英文回答' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '怎麼回' }))
+    expect(session.suggest).toHaveBeenCalledWith('reply', undefined)
+    fireEvent.click(screen.getByRole('button', { name: '怎麼回（婉拒）' }))
+    expect(session.suggest).toHaveBeenCalledWith('reply', 'decline')
+    fireEvent.change(screen.getByLabelText('辨識語言'), { target: { value: 'en-US' } })
+    expect(session.setLanguage).toHaveBeenCalledWith('en-US')
     fireEvent.change(screen.getByLabelText('字幕顯示方式'), { target: { value: 'bilingual' } })
     expect(session.setTranslation).toHaveBeenCalledWith('translate-en')
     fireEvent.click(screen.getByRole('button', { name: '結束' }))

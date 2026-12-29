@@ -1,6 +1,6 @@
 # Busy Bee 開發指南
 
-> 最後更新：2026-10-21
+> 最後更新：2026-12-29
 
 ## 文件分工
 
@@ -67,7 +67,7 @@ Clean Architecture（對齊 sport-hub），依賴方向由外往內：interface 
 
 ## Response 規範
 
-- 所有 handler 回傳一律透過 `response` package，禁止直接呼叫 `c.JSON`
+- 所有 handler 回傳一律透過 `response` package，禁止直接呼叫 `c.JSON`（唯一例外：SSE 串流的成功回應，如 `/assist/stream`；串流開始前的錯誤仍用 `response.Fail`，見 ADR-021）
 - 成功用 `response.OK`；失敗用 `response.Fail` 包裝 `apperr.New / Wrap`
 - 外部錯誤的原始 cause 只進 log，禁止暴露給用戶端
 

@@ -195,6 +195,27 @@ describe('LiveSession', () => {
     expect(api.finishLive).toHaveBeenCalledWith('id', 'm1', expect.objectContaining({ qa: [mark, expect.objectContaining({ question: '議程？' })] }))
   })
 
+  it('怎麼回照目前辨識語言帶回覆語言；會議中切換語言會重連並用新語言取金鑰', async () => {
+    const { session, transcribers, assist, api } = setup()
+    await session.start(startInput)
+    const t = transcribers[0]
+    t.opts.onFinal('Hello')
+    session.suggest('reply')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(assist).toHaveBeenLastCalledWith('m1', 'reply', '[14:03] 對方: Hello', { replyLang: 'zh' })
+    await session.setLanguage('en-US')
+    expect(session.getState().language).toBe('en-US')
+    expect(t.reconnects).toBe(1)
+    await t.opts.getToken()
+    expect(api.getLiveToken).toHaveBeenLastCalledWith('id', 'm1', 'en-US')
+    await vi.advanceTimersByTimeAsync(2500)
+    session.suggest('reply', 'stall')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(assist).toHaveBeenLastCalledWith('m1', 'reply', '[14:03] 對方: Hello', { replyLang: 'en', tone: 'stall' })
+    await session.setLanguage('en-US')
+    expect(t.reconnects).toBe(1)
+  })
+
   it('雙語字幕只翻譯啟用後定稿的句子，且不存入會議', async () => {
     const { session, transcribers, assist, api } = setup()
     await session.start(startInput)

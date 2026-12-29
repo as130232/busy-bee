@@ -236,6 +236,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meetings/{id}/assist/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 即時建議串流版（reply、follow-up、risks、explain、closing、coach）
+         * @description 以 text/event-stream 邊產生邊回傳：每段 `data: {"t":"文字"}`，結束 `event: done`， 中途失敗 `event: error`（不帶原因）。第一段文字送出前的錯誤照一般 JSON Envelope 回應。 與 /assist 共用每兩秒一次的限流。
+         */
+        post: operations["assistMeetingStream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meetings/qa": {
         parameters: {
             query?: never;
@@ -776,10 +796,23 @@ export interface components {
             terms: components["schemas"]["Term"][];
         };
         AssistInput: {
-            /** @enum {string} */
+            /**
+             * @description reply-en 為舊版相容，等同 reply + replyLang=en
+             * @enum {string}
+             */
             mode: "translate-zh" | "translate-en" | "reply" | "follow-up" | "risks" | "explain" | "reply-en" | "closing" | "coach" | "document" | "ask";
             text: string;
             instruction?: string;
+            /**
+             * @description 僅 reply：回覆語言，省略為繁中；en 時附繁中翻譯（以「中文：」分段）
+             * @enum {string}
+             */
+            replyLang?: "zh" | "en";
+            /**
+             * @description 僅 reply：回覆語氣，省略為一般
+             * @enum {string}
+             */
+            tone?: "formal" | "casual" | "decline" | "stall";
         };
         /** @description 統一 response envelope */
         Envelope: {
@@ -1626,6 +1659,46 @@ export interface operations {
                 content?: never;
             };
             /** @description 每位使用者每兩秒一次，翻譯獨立計算 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistMeetingStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistInput"];
+            };
+        };
+        responses: {
+            /** @description SSE 串流 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description 輸入不合法或模式不支援串流 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 每位使用者每兩秒一次 */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2502,7 +2575,10 @@ export interface operations {
     };
     issueLiveToken: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 會議中手動切換的辨識語言，省略沿用會議設定；不寫回會議 */
+                language?: "zh-TW" | "en-US";
+            };
             header?: never;
             path: {
                 id: string;

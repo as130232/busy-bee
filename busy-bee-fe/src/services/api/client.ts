@@ -598,6 +598,71 @@ export function requestAssist(idToken: string, meetingId: string, input: AssistI
   return postJSON<{ text: string }>('/api/v1/meetings/' + meetingId + '/assist', idToken, input, LLM_REQUEST_TIMEOUT_MS)
 }
 
+/**
+ * 建議類模式的串流版：每收到一段文字就呼叫 onChunk，回傳完整內容。
+ * 串流開始前的錯誤照一般 JSON 錯誤處理；開始後失敗則拋出（呼叫端可依已收到的內容決定是否退回 requestAssist）。
+ */
+export async function requestAssistStream(
+  idToken: string,
+  meetingId: string,
+  input: AssistInput,
+  onChunk: (text: string) => void,
+): Promise<string> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), LLM_REQUEST_TIMEOUT_MS)
+  try {
+    let res: Response
+    try {
+      res = await fetch('/api/v1/meetings/' + meetingId + '/assist/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify(input),
+        signal: ctrl.signal,
+      })
+    } catch {
+      throw new ApiError(0, ctrl.signal.aborted ? '連線逾時，請檢查網路後重試' : '網路連線失敗，請檢查網路後重試', 0)
+    }
+    if (!res.ok || !res.headers.get('Content-Type')?.startsWith('text/event-stream') || !res.body) {
+      let body: Partial<Envelope> = {}
+      try { body = JSON.parse(await res.text()) as Envelope } catch { /* 非 JSON 回應 */ }
+      const code = body.errCode ?? res.status
+      if (code === 40101 || res.status === 401) unauthorizedHandler?.()
+      throw new ApiError(code, friendlyMessage(code, body.msg || `伺服器錯誤（HTTP ${res.status}）`), res.status, body.traceId)
+    }
+    return await readAssistEvents(res.body, onChunk)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 解析 SSE：`data: {"t":…}` 累積文字，`event: done` 結束，`event: error` 或提早斷線視為失敗。 */
+export async function readAssistEvents(body: ReadableStream<Uint8Array>, onChunk: (text: string) => void): Promise<string> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let text = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (value) buffer += decoder.decode(value, { stream: true })
+    let end: number
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      const event = /^event: (.*)$/m.exec(block)?.[1]
+      if (event === 'done') return text
+      if (event === 'error') throw new ApiError(500, '建議產生中斷', 500)
+      const data = /^data: (.*)$/m.exec(block)?.[1]
+      if (!data) continue
+      const chunk = (JSON.parse(data) as { t?: string }).t ?? ''
+      if (chunk) {
+        text += chunk
+        onChunk(chunk)
+      }
+    }
+    if (done) throw new ApiError(500, '建議產生中斷', 500)
+  }
+}
+
 // ---- 即時會議（F-LIVE）----
 
 export type LiveSummary = components['schemas']['LiveSummary']
@@ -642,8 +707,9 @@ export function startLiveMeeting(
 }
 
 /** Deepgram 串流短效金鑰（30 秒內需用來建立連線）與串流參數。 */
-export function getLiveToken(idToken: string, meetingId: string): Promise<LiveToken> {
-  return postJSON(`/api/v1/meetings/${meetingId}/live/token`, idToken, {})
+export function getLiveToken(idToken: string, meetingId: string, language?: 'zh-TW' | 'en-US'): Promise<LiveToken> {
+  const q = language ? `?language=${language}` : ''
+  return postJSON(`/api/v1/meetings/${meetingId}/live/token${q}`, idToken, {})
 }
 
 /** 即時會議音訊診斷（持續無聲、麥克風中斷時各回報一次，只含狀態不含內容）。 */

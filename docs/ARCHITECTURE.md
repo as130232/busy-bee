@@ -415,6 +415,16 @@ Transaction boundary 一律在 application 層（`WithTx` pattern），repositor
 - 音檔期限在 completed 時依當前偏好固定。服務啟動及每分鐘補掃到期項。刪除與校正以會議列鎖互斥，確認狀態與擁有者後將刪除意圖寫入資料庫，提交後清 GCS，成功才清路徑，失敗下輪重試。縮至零時到期清除會延後。僅即時模式停用錄音、備份與上傳，正常結束時刪整場，後端拒絕簽發錄音上傳網址。逾 24 小時沒有更新且仍為 live 的暫存會議由相同排程補清。已刪的使用秒數僅保留本人台北月份合計，和存續會議用量加總。
 - migration 000021 支援每筆待辦提醒提前量。已完成項目不推播，以條件更新取得發送權，所有訂閱暫時失敗時允許後續重試。若程序在取得發送權後、送達前終止，該次提醒可能漏送。
 
+#### ADR-021：跨國會議的回覆建議與辨識語言
+
+- 2026-12-29 採納（Phase 49）。
+- **回覆語言跟著辨識語言**，不另設選單：en-US 回英文並在「中文：」後附繁中逐句翻譯（外語在前，串流時先出現可以照念）；其他回繁中。語氣 `tone` 只用於 reply（formal / casual / decline / stall）。`reply-en` 保留為相容別名。
+- **建議串流**：`/assist/stream` 以 SSE 回傳（`data: {"t":…}`、`event: done`、`event: error`），僅建議類模式；翻譯、問答、草稿仍一次回傳（翻譯需整批行數對齊）。第一段送出前的錯誤照一般 Envelope 回應；之後失敗只送 error 事件，不帶原因。前端在未收到任何文字、且不是 4xx 拒絕時退回 `/assist`；已顯示部分內容就不重送。用量由最後一段回應的 UsageMetadata 記錄。
+- **降低延遲**：reply 只送最近 3000 字；gemini-3 flash 系列 reply 用 minimal thinking（Pro 不支援，維持 low）。
+- **會中切換辨識語言**：`live/token?language=zh-TW|en-US` 覆寫本場串流語言，不寫回 `meetings.language`（會後轉錄仍依原設定）。
+- **不做即時自動偵測**：Deepgram 串流不支援 `detect_language`；nova-3 的 `language=multi` 不含中文且單價較高（ADR-014），改用手動切換。
+- **會後英文用 nova-3**：`modelFor` 對 en* 固定 nova-3；中文維持設定模型（ADR-015：nova-3 中文模式會切碎英文單字）。
+
 ## 10. 已取消 / 暫緩設計
 
 | 項目 | 狀態 | 理由 | 對應 PLAN.md |

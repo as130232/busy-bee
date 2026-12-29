@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, REQUEST_TIMEOUT_MS, setUnauthorizedHandler, syncUser } from './client'
+import { ApiError, readAssistEvents, REQUEST_TIMEOUT_MS, setUnauthorizedHandler, syncUser } from './client'
 
 /** 以指定 status/body 造一個假 fetch 回應。 */
 function mockFetch(status: number, body: string) {
@@ -83,5 +83,29 @@ describe('request 逾時與網路錯誤', () => {
   it('網路失敗（fetch reject）轉為可讀錯誤', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     await expect(syncUser('t')).rejects.toThrow('網路連線失敗，請檢查網路後重試')
+  })
+})
+
+describe('readAssistEvents', () => {
+  function body(...parts: string[]) {
+    const enc = new TextEncoder()
+    return new ReadableStream<Uint8Array>({
+      start(c) {
+        parts.forEach((p) => c.enqueue(enc.encode(p)))
+        c.close()
+      },
+    })
+  }
+
+  it('跨 chunk 組回事件並累積文字', async () => {
+    const chunks: string[] = []
+    const text = await readAssistEvents(body('data: {"t":"Su', 're"}\n\ndata: {"t":"\\n中文：好"}\n\n', 'event: done\ndata: {}\n\n'), (t) => chunks.push(t))
+    expect(chunks).toEqual(['Sure', '\n中文：好'])
+    expect(text).toBe('Sure\n中文：好')
+  })
+
+  it('error 事件與提早斷線都拋錯', async () => {
+    await expect(readAssistEvents(body('data: {"t":"a"}\n\nevent: error\ndata: {}\n\n'), () => {})).rejects.toBeInstanceOf(ApiError)
+    await expect(readAssistEvents(body('data: {"t":"a"}\n\n'), () => {})).rejects.toBeInstanceOf(ApiError)
   })
 })

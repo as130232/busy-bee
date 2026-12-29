@@ -22,7 +22,7 @@ import type {
   updateLiveNotes,
 } from '../services/api/client'
 import { formatClock } from '../utils/format'
-import { LiveAssistant, type Assist, type AssistantState, type Suggestion, type Translation } from './assistant'
+import { LiveAssistant, type Assist, type AssistantState, type AssistStream, type Suggestion, type Tone, type Translation } from './assistant'
 import type { AudioMode, AudioSource, MixedRecorder, PcmCapture } from './audio'
 import { NotesScheduler } from './notesScheduler'
 import type { StoredSession, SessionMeta } from './recordingStore'
@@ -143,6 +143,8 @@ export interface SessionDeps {
     addMeetingContextFile: typeof addMeetingContextFile
   }
   assist: Assist
+  /** 建議串流；未提供時只用一次回傳。 */
+  assistStream?: AssistStream
   createSource: (mode: AudioMode, includeMic: boolean, systemAudio: boolean) => AudioSource & { micDenied?: boolean }
   startPcm: (stream: MediaStream, sampleRate: number, onFrame: (pcm: ArrayBuffer) => void, signal: AbortSignal) => Promise<PcmCapture>
   startRecorder: (streams: MediaStream[], onChunk: ((blob: Blob) => void) | null) => MixedRecorder
@@ -219,6 +221,8 @@ export class LiveSession {
   private pendingCaptures: Partial<Record<Who, AbortController>> = {}
   private recorder: MixedRecorder | null = null
   private assistant: LiveAssistant | null = null
+  /** 會議中手動切換的辨識語言；未切換時沿用會議設定。 */
+  private sttLanguage: 'zh-TW' | 'en-US' | undefined
   private transcribeMic = false
   private audio = new AudioParts()
   private backupWrites: Promise<void> = Promise.resolve()
@@ -266,6 +270,7 @@ export class LiveSession {
     const temporary = input.temporary ?? false
     this.transcribeMic = mode === 'mic' || input.micTranscription
     this.audio = new AudioParts()
+    this.sttLanguage = undefined
     this.set({ ...initialState, phase: 'starting', mode, temporary, language: input.language })
     const includeMic = !temporary || this.transcribeMic
     const source = this.deps.createSource(mode, includeMic, mode === 'tab' && input.systemAudio === true)
@@ -323,7 +328,7 @@ export class LiveSession {
       return
     }
 
-    this.assistant = new LiveAssistant(meetingId, this.deps.assist, (patch) => this.set(patch))
+    this.assistant = new LiveAssistant(meetingId, this.deps.assist, (patch) => this.set(patch), this.deps.assistStream)
     if (!temporary) {
       this.backupWrites = this.deps.store
         .begin({ ownerId: this.deps.ownerId, meetingId, title: input.title, startedAt, mimeType: this.mimeType })
@@ -362,7 +367,7 @@ export class LiveSession {
     const t = this.deps.createTranscriber({
       sampleRate: SAMPLE_RATE,
       getToken: async () => {
-        const tok = await this.deps.api.getLiveToken(await this.deps.getIdToken(), this.state.meetingId!)
+        const tok = await this.deps.api.getLiveToken(await this.deps.getIdToken(), this.state.meetingId!, this.sttLanguage)
         this.set({ usage: tok.usage })
         return tok
       },
@@ -433,14 +438,27 @@ export class LiveSession {
     this.assistant?.setTranslation(target)
   }
 
-  suggest(mode: Suggestion): void {
+  /** 「怎麼回」照目前辨識語言回答：英文會議回英文並附繁中翻譯。 */
+  suggest(mode: Suggestion, tone?: Tone): void {
     if (!this.isLive() || this.state.suggestion?.busy) return
     const text = formatTranscript(this.state.lines, this.state.mode)
     if (!text) {
-      this.set({ suggestion: { mode, busy: false, error: '等第一句字幕確認後再試。' } })
+      this.set({ suggestion: { mode, tone, busy: false, error: '等第一句字幕確認後再試。' } })
       return
     }
-    this.assistant?.suggest(mode, text)
+    if (mode !== 'reply') {
+      this.assistant?.suggest(mode, text)
+      return
+    }
+    this.assistant?.suggest(mode, text, { replyLang: this.state.language === 'en-US' ? 'en' : 'zh', ...(tone && { tone }) })
+  }
+
+  /** 會議中切換辨識語言：以新語言重新連線，既有字幕保留；只影響本場即時辨識，不寫回會議設定。 */
+  async setLanguage(language: 'zh-TW' | 'en-US'): Promise<void> {
+    if (!this.isLive() || this.state.language === language) return
+    this.sttLanguage = language
+    this.set({ language })
+    await Promise.all(Object.values(this.transcribers).map((t) => t?.reconnect()))
   }
 
   /** 只儲存使用者明確標記的原句與錄音時間，絕不寫入 AI 建議或翻譯。 */

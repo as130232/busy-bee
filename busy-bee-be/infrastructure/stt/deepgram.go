@@ -48,6 +48,18 @@ func buildDeepgramQuery(model, lang string, keywords []string) url.Values {
 	return q
 }
 
+// englishModel 英文會議固定用的模型：nova-3 英文準確度明顯較好；中文仍用設定的模型
+// （nova-3 中文模式會把夾雜的英文單字切碎，ADR-015）。
+const englishModel = "nova-3"
+
+// modelFor 依語言選 Deepgram 模型：明確英文用 nova-3，其他（含 auto）沿用設定值。
+func modelFor(configured, lang string) string {
+	if strings.HasPrefix(lang, "en") {
+		return englishModel
+	}
+	return configured
+}
+
 // stripKeywordWeight 去除 keywords 格式的「:權重」後綴（如 "Kubernetes:2" → "Kubernetes"）；
 // 冒號後不是數字時視為術語本身的一部分，原樣保留。
 func stripKeywordWeight(kw string) string {
@@ -134,7 +146,7 @@ func (c *DeepgramClient) Transcribe(ctx context.Context, audio io.Reader, sizeBy
 	if lang == "" {
 		lang = c.language // 呼叫端未帶語言時，退回 config 注入的 fallback 預設值
 	}
-	q := buildDeepgramQuery(c.model, lang, mergeKeywords(c.keywords, keyterms))
+	q := buildDeepgramQuery(modelFor(c.model, lang), lang, mergeKeywords(c.keywords, keyterms))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"?"+q.Encode(), audio)
 	if err != nil {

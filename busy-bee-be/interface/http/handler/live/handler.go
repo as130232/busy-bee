@@ -29,8 +29,9 @@ import (
 // LiveUC application/live.UseCases 的形狀。
 type LiveUC interface {
 	Assist(context.Context, uuid.UUID, uuid.UUID, domainlive.AssistInput) (string, error)
+	AssistStream(context.Context, uuid.UUID, uuid.UUID, domainlive.AssistInput, func(string)) error
 	Start(ctx context.Context, userID uuid.UUID, in applive.StartInput) (meeting.Meeting, error)
-	Token(ctx context.Context, userID, meetingID uuid.UUID) (applive.TokenOutput, error)
+	Token(ctx context.Context, userID, meetingID uuid.UUID, language string) (applive.TokenOutput, error)
 	Heartbeat(ctx context.Context, userID, meetingID uuid.UUID, seconds int) (applive.Usage, error)
 	Notes(ctx context.Context, userID, meetingID uuid.UUID, in applive.NotesInput) (meeting.LiveSummary, error)
 	Ask(ctx context.Context, userID, meetingID uuid.UUID, in applive.AskInput) (domainlive.Answer, error)
@@ -63,6 +64,7 @@ func (h *Handler) Register(r gin.IRoutes) {
 	r.GET("/users/me/projects/:projectId/history", h.History)
 	r.PUT("/users/me/library", h.SaveLibrary)
 	r.POST("/meetings/:id/assist", h.Assist)
+	r.POST("/meetings/:id/assist/stream", h.AssistStream)
 	r.PATCH("/meetings/:id/project", h.Assign)
 	r.DELETE("/meetings/:id/audio", h.RemoveAudio)
 	r.POST("/meetings/:id/live/token", h.Token)
@@ -212,7 +214,7 @@ func (h *Handler) Token(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.live.Token(c.Request.Context(), userID, meetingID)
+	out, err := h.live.Token(c.Request.Context(), userID, meetingID, c.Query("language"))
 	if err != nil {
 		response.Fail(c, err)
 		return

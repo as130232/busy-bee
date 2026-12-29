@@ -12,7 +12,7 @@ import {
   startLiveMeeting,
   updateLiveNotes,
 } from '../services/api/client'
-import { assistMeeting } from '../services/assist'
+import { assistMeeting, assistMeetingStream } from '../services/assist'
 import { auth } from '../services/firebase'
 import { putWithProgress } from '../services/upload'
 import { MeetTabSource, startMixedRecorder, startPcmCapture } from './audio'
@@ -55,7 +55,8 @@ export function defaultSessionDeps(): SessionDeps {
       addMeetingContextText,
       addMeetingContextFile,
     },
-    assist: assistMeeting,
+    assist: (id, mode, text, options) => assistMeeting(id, mode, text, undefined, options),
+    assistStream: assistMeetingStream,
     createSource: (mode, includeMic, systemAudio) => new MeetTabSource(mode, includeMic, systemAudio),
     startPcm: startPcmCapture,
     startRecorder: startMixedRecorder,

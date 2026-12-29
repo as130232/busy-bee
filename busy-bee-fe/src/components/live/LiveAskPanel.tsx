@@ -29,7 +29,7 @@ export function LiveAskPanel({ state, session }: { state: SessionState; session:
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto" ref={box}>
-        <SuggestionButtons busy={!!suggestion?.busy} onSuggest={(mode) => session.suggest(mode)} />
+        <SuggestionButtons busy={!!suggestion?.busy} onSuggest={(mode, tone) => session.suggest(mode, tone)} />
         <SuggestionResult suggestion={suggestion} />
         <div role="group" aria-label="快速提問" className="flex flex-wrap items-center gap-1 text-xs">
           <span className="mr-1 text-muted">快速提問</span>

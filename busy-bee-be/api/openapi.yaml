@@ -403,6 +403,31 @@ paths:
         "400": { description: 輸入不合法 }
         "429": { description: 每位使用者每兩秒一次，翻譯獨立計算 }
 
+  /api/v1/meetings/{id}/assist/stream:
+    post:
+      tags: [meetings]
+      summary: 即時建議串流版（reply、follow-up、risks、explain、closing、coach）
+      description: >
+        以 text/event-stream 邊產生邊回傳：每段 `data: {"t":"文字"}`，結束 `event: done`，
+        中途失敗 `event: error`（不帶原因）。第一段文字送出前的錯誤照一般 JSON Envelope 回應。
+        與 /assist 共用每兩秒一次的限流。
+      operationId: assistMeetingStream
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistInput" }
+      responses:
+        "200":
+          description: SSE 串流
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { description: 輸入不合法或模式不支援串流 }
+        "429": { description: 每位使用者每兩秒一次 }
+
   /api/v1/meetings/qa:
     post:
       tags: [meetings]
@@ -1147,6 +1172,7 @@ paths:
       operationId: issueLiveToken
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: language, in: query, required: false, schema: { type: string, enum: [zh-TW, en-US] }, description: 會議中手動切換的辨識語言，省略沿用會議設定；不寫回會議 }
       responses:
         "200":
           description: 金鑰與參數
@@ -1748,9 +1774,14 @@ components:
       type: object
       required: [mode, text]
       properties:
-        mode: { type: string, enum: [translate-zh, translate-en, reply, follow-up, risks, explain, reply-en, closing, coach, document, ask] }
+        mode:
+          type: string
+          enum: [translate-zh, translate-en, reply, follow-up, risks, explain, reply-en, closing, coach, document, ask]
+          description: reply-en 為舊版相容，等同 reply + replyLang=en
         text: { type: string, maxLength: 12000 }
         instruction: { type: string, maxLength: 1000 }
+        replyLang: { type: string, enum: [zh, en], description: "僅 reply：回覆語言，省略為繁中；en 時附繁中翻譯（以「中文：」分段）" }
+        tone: { type: string, enum: [formal, casual, decline, stall], description: "僅 reply：回覆語氣，省略為一般" }
     Envelope:
       type: object
       description: 統一 response envelope

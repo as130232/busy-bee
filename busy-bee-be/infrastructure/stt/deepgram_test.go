@@ -282,3 +282,16 @@ func TestTranscribe_StatusErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestModelFor(t *testing.T) {
+	for _, c := range []struct{ configured, lang, want string }{
+		{"nova-2", "en-US", "nova-3"},
+		{"nova-2", "zh-TW", "nova-2"},
+		{"nova-2", "auto", "nova-2"},
+		{"nova-2", "", "nova-2"},
+	} {
+		if got := modelFor(c.configured, c.lang); got != c.want {
+			t.Errorf("modelFor(%q,%q) = %q, want %q", c.configured, c.lang, got, c.want)
+		}
+	}
+}

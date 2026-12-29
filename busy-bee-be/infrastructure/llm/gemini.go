@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"strings"
 	"time"
@@ -50,6 +51,8 @@ type GeminiClient struct {
 	fallback string
 	// gen 實際呼叫 Gemini 的函式（預設 client.Models.GenerateContent；測試可替換）。
 	gen func(ctx context.Context, model string, contents []*genai.Content, cfg *genai.GenerateContentConfig) (*genai.GenerateContentResponse, error)
+	// genStream 串流版（預設 client.Models.GenerateContentStream；測試可替換）。
+	genStream func(ctx context.Context, model string, contents []*genai.Content, cfg *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error]
 }
 
 // Option GeminiClient 選項。
@@ -74,6 +77,7 @@ func NewGemini(ctx context.Context, apiKey, model string, opts ...Option) (*Gemi
 	}
 	c := &GeminiClient{client: client, model: model}
 	c.gen = client.Models.GenerateContent
+	c.genStream = client.Models.GenerateContentStream
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -246,6 +250,22 @@ func buildConfig(model string, jsonOut bool) *genai.GenerateContentConfig {
 			cfg = &genai.GenerateContentConfig{}
 		}
 		cfg.ResponseMIMEType = "application/json"
+	}
+	return cfg
+}
+
+type fastKey struct{}
+
+// withFastThinking 標記這次生成要求低延遲（即時回覆建議）：gemini-3 flash 系列改用 minimal thinking。
+func withFastThinking(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fastKey{}, true)
+}
+
+// contextConfig 依 ctx 的低延遲標記調整 buildConfig 的結果。Pro 系列不支援 minimal，維持 low。
+func contextConfig(ctx context.Context, model string, jsonOut bool) *genai.GenerateContentConfig {
+	cfg := buildConfig(model, jsonOut)
+	if fast, _ := ctx.Value(fastKey{}).(bool); fast && cfg != nil && cfg.ThinkingConfig != nil && strings.Contains(model, "flash") {
+		cfg.ThinkingConfig.ThinkingLevel = genai.ThinkingLevelMinimal
 	}
 	return cfg
 }

@@ -1,6 +1,11 @@
 package live
 
 import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+
 	"github.com/as130232/busy-bee/busy-bee-be/domain/live"
 	mc "github.com/as130232/busy-bee/busy-bee-be/domain/meetingcontext"
 	"github.com/as130232/busy-bee/busy-bee-be/interface/http/response"
@@ -25,6 +30,50 @@ func (h *Handler) Assist(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"text": text})
+}
+
+// AssistStream POST /api/v1/meetings/:id/assist/stream — 建議類模式邊產生邊以 SSE 回傳。
+// 第一段文字送出前的錯誤照一般 JSON 錯誤回應；之後的錯誤以 `event: error` 通知（不帶原始 cause）。
+// 這是唯一不走 response.OK 的成功回應（SSE 無法包成單一 JSON）。
+func (h *Handler) AssistStream(c *gin.Context) {
+	uid, id, ok := ids(c)
+	if !ok {
+		return
+	}
+	var in live.AssistInput
+	if c.ShouldBindJSON(&in) != nil {
+		response.Fail(c, apperr.New(errcode.Param, "body"))
+		return
+	}
+	started := false
+	err := h.live.AssistStream(c.Request.Context(), uid, id, in, func(chunk string) {
+		if !started {
+			started = true
+			hdr := c.Writer.Header()
+			hdr.Set("Content-Type", "text/event-stream")
+			hdr.Set("Cache-Control", "no-cache")
+			hdr.Set("X-Accel-Buffering", "no")
+			c.Status(http.StatusOK)
+		}
+		b, _ := json.Marshal(gin.H{"t": chunk})
+		_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", b)
+		c.Writer.Flush()
+	})
+	if !started {
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.Fail(c, apperr.New(errcode.Internal))
+		return
+	}
+	if err != nil {
+		slog.WarnContext(c.Request.Context(), "live.assist_stream_failed", "meeting_id", id.String(), "err", err)
+		_, _ = fmt.Fprint(c.Writer, "event: error\ndata: {}\n\n")
+	} else {
+		_, _ = fmt.Fprint(c.Writer, "event: done\ndata: {}\n\n")
+	}
+	c.Writer.Flush()
 }
 
 func (h *Handler) ReadLibrary(c *gin.Context) {

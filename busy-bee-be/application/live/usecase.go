@@ -169,7 +169,11 @@ type TokenOutput struct {
 }
 
 // Token 簽發瀏覽器直連 Deepgram 的短效金鑰與串流參數；超過月上限拒絕。
-func (uc *UseCases) Token(ctx context.Context, userID, meetingID uuid.UUID) (TokenOutput, error) {
+// language 為會議中手動切換的辨識語言（zh-TW / en-US），空字串沿用會議設定；不寫回 DB。
+func (uc *UseCases) Token(ctx context.Context, userID, meetingID uuid.UUID, language string) (TokenOutput, error) {
+	if language != "" && language != string(meeting.LanguageZhTW) && language != string(meeting.LanguageEnUS) {
+		return TokenOutput{}, apperr.New(errcode.Param, "language")
+	}
 	m, err := uc.liveMeeting(ctx, userID, meetingID)
 	if err != nil {
 		return TokenOutput{}, err
@@ -189,8 +193,12 @@ func (uc *UseCases) Token(ctx context.Context, userID, meetingID uuid.UUID) (Tok
 	if err != nil {
 		return TokenOutput{}, apperr.Wrap(err, errcode.Internal)
 	}
+	lang := streamLanguage(m.Language)
+	if language != "" {
+		lang = language
+	}
 	return TokenOutput{
-		Token: tok, Model: uc.cfg.STTModel, Language: streamLanguage(m.Language),
+		Token: tok, Model: uc.cfg.STTModel, Language: lang,
 		Keyterms: domainmc.MergeKeyterms(uc.cfg.Keyterms, contexts, maxKeyterms), Usage: usage,
 	}, nil
 }

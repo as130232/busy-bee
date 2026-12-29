@@ -201,12 +201,12 @@ func TestStart_FromScheduled(t *testing.T) {
 func TestToken_RequiresLiveAndQuota(t *testing.T) {
 	e := newEnv(t)
 	done := e.repo.put(meeting.Meeting{UserID: e.user, Status: meeting.StatusCompleted})
-	_, err := e.uc.Token(context.Background(), e.user, done.ID)
+	_, err := e.uc.Token(context.Background(), e.user, done.ID, "")
 	wantCode(t, err, errcode.LiveNotActive)
 
 	m := e.liveMeeting()
 	e.repo.usedSecs = 100 * 60 // 剛好用滿
-	_, err = e.uc.Token(context.Background(), e.user, m.ID)
+	_, err = e.uc.Token(context.Background(), e.user, m.ID, "")
 	wantCode(t, err, errcode.LiveQuotaExceeded)
 	if e.tokens.calls != 0 {
 		t.Error("超過上限不應簽發金鑰")
@@ -217,7 +217,7 @@ func TestToken_ReturnsParams(t *testing.T) {
 	e := newEnv(t)
 	m := e.repo.put(meeting.Meeting{UserID: e.user, Status: meeting.StatusLive, Language: meeting.LanguageAuto})
 	e.ctxs.list = []domainmc.Context{{Keyterms: []string{"Stage", "qa"}}}
-	out, err := e.uc.Token(context.Background(), e.user, m.ID)
+	out, err := e.uc.Token(context.Background(), e.user, m.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +226,21 @@ func TestToken_ReturnsParams(t *testing.T) {
 	}
 	if !slices.Equal(out.Keyterms, []string{"QA", "Stage"}) {
 		t.Errorf("keyterms = %v", out.Keyterms)
+	}
+}
+
+func TestToken_LanguageOverride(t *testing.T) {
+	e := newEnv(t)
+	m := e.repo.put(meeting.Meeting{UserID: e.user, Status: meeting.StatusLive, Language: meeting.LanguageZhTW})
+	out, err := e.uc.Token(context.Background(), e.user, m.ID, "en-US")
+	if err != nil || out.Language != "en-US" {
+		t.Fatalf("out %+v err %v", out, err)
+	}
+	_, err = e.uc.Token(context.Background(), e.user, m.ID, "ja")
+	wantCode(t, err, errcode.Param)
+	got := e.repo.meetings[m.ID]
+	if got.Language != meeting.LanguageZhTW {
+		t.Error("切換語言不應寫回會議")
 	}
 }
 

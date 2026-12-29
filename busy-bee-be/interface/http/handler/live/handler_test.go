@@ -30,6 +30,8 @@ type fakeLive struct {
 	askIn    applive.AskInput
 	finishIn meeting.LiveNotes
 	seconds  int
+	language string
+	chunks   []string
 	err      error
 }
 
@@ -40,7 +42,14 @@ func (f *fakeLive) Start(_ context.Context, _ uuid.UUID, in applive.StartInput) 
 	f.startIn = in
 	return meeting.Meeting{ID: uuid.New(), Title: in.Title, Status: meeting.StatusLive}, f.err
 }
-func (f *fakeLive) Token(context.Context, uuid.UUID, uuid.UUID) (applive.TokenOutput, error) {
+func (f *fakeLive) AssistStream(_ context.Context, _, _ uuid.UUID, _ domainlive.AssistInput, onChunk func(string)) error {
+	for _, c := range f.chunks {
+		onChunk(c)
+	}
+	return f.err
+}
+func (f *fakeLive) Token(_ context.Context, _, _ uuid.UUID, language string) (applive.TokenOutput, error) {
+	f.language = language
 	return applive.TokenOutput{Token: domainlive.Token{AccessToken: "jwt", ExpiresIn: 30}, Model: "nova-3", Language: "zh-TW",
 		Keyterms: []string{"QA"}, Usage: applive.Usage{UsedMinutes: 3, LimitMinutes: 100}}, f.err
 }
@@ -139,6 +148,34 @@ func TestToken(t *testing.T) {
 	}
 	if u := data["usage"].(map[string]any); u["usedMinutes"] != float64(3) || u["limitMinutes"] != float64(100) {
 		t.Errorf("usage = %v", u)
+	}
+}
+
+func TestTokenLanguageQuery(t *testing.T) {
+	l := &fakeLive{}
+	call(t, router(l, &fakeContexts{}, &fakePrefs{}), http.MethodPost, "/meetings/"+uuid.NewString()+"/live/token?language=en-US", "", nil)
+	if l.language != "en-US" {
+		t.Errorf("language = %q", l.language)
+	}
+}
+
+func TestAssistStream(t *testing.T) {
+	path := "/meetings/" + uuid.NewString() + "/assist/stream"
+	body := jsonBody(map[string]string{"mode": "reply", "text": "hi"})
+	w, _ := call(t, router(&fakeLive{chunks: []string{"Sure", ", \"ok\""}}, &fakeContexts{}, &fakePrefs{}), http.MethodPost, path, "application/json", body)
+	want := "data: {\"t\":\"Sure\"}\n\ndata: {\"t\":\", \\\"ok\\\"\"}\n\nevent: done\ndata: {}\n\n"
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/event-stream" || w.Body.String() != want {
+		t.Fatalf("status %d type %q body %q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+	// 尚未送出文字就失敗：一般 JSON 錯誤
+	w, _ = call(t, router(&fakeLive{err: apperr.New(errcode.TooManyRequests)}, &fakeContexts{}, &fakePrefs{}), http.MethodPost, path, "application/json", body)
+	if w.Code != http.StatusTooManyRequests {
+		t.Errorf("pre-stream error status = %d", w.Code)
+	}
+	// 送出文字後失敗：error 事件，不帶原因
+	w, _ = call(t, router(&fakeLive{chunks: []string{"a"}, err: apperr.New(errcode.Internal)}, &fakeContexts{}, &fakePrefs{}), http.MethodPost, path, "application/json", body)
+	if !strings.HasSuffix(w.Body.String(), "event: error\ndata: {}\n\n") {
+		t.Errorf("mid-stream error body %q", w.Body.String())
 	}
 }
 
